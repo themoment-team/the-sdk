@@ -6,11 +6,8 @@ build/
 .kotlin
 
 ### IntelliJ IDEA ###
-.idea/modules.xml
-.idea/
-.idea/jarRepositories.xml
-.idea/compiler.xml
-.idea/libraries/
+/.idea/*
+!/.idea/icon.svg
 *.iws
 *.iml
 *.ipr
