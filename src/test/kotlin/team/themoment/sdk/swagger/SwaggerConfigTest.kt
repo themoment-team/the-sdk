@@ -4,7 +4,10 @@ import io.swagger.v3.core.converter.AnnotatedType
 import io.swagger.v3.core.converter.ModelConverter
 import io.swagger.v3.core.converter.ModelConverterContextImpl
 import io.swagger.v3.oas.annotations.media.SchemaProperty
+import io.swagger.v3.oas.models.Components
+import io.swagger.v3.oas.models.OpenAPI
 import io.swagger.v3.oas.models.Operation
+import io.swagger.v3.oas.models.PathItem
 import io.swagger.v3.oas.models.media.Content
 import io.swagger.v3.oas.models.media.MediaType
 import io.swagger.v3.oas.models.media.ObjectSchema
@@ -20,6 +23,7 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.EnumSource
+import org.junit.jupiter.params.provider.ValueSource
 import org.springframework.http.HttpStatus
 import org.springframework.http.ResponseEntity
 import org.springframework.web.method.HandlerMethod
@@ -27,6 +31,7 @@ import team.themoment.sdk.config.SwaggerProperties
 import team.themoment.sdk.response.CommonApiResponse
 import tools.jackson.databind.JsonNode
 import tools.jackson.databind.json.JsonMapper
+import java.lang.reflect.Type
 import io.swagger.v3.oas.annotations.media.Content as DocumentedContent
 import io.swagger.v3.oas.annotations.responses.ApiResponse as DocumentedResponse
 
@@ -100,6 +105,53 @@ class SwaggerConfigTest {
         assertSame(payload, original.properties["data"])
         assertEquals(200, original.properties["code"]?.example)
         assertEquals("생성되었습니다.", original.properties["message"]?.example)
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = ["empty", "emptyEntity"])
+    fun `Nothing preserves schema metadata for renamed and inline envelopes`(method: String) {
+        val source =
+            ObjectSchema()
+                .description("consumer description")
+                .deprecated(true)
+                .addProperty("message", StringSchema().example("saved"))
+                .addProperty("data", StringSchema())
+                .required(listOf("message", "data"))
+        source.addExtension("x-owner", "consumer")
+        val ref = Schema<Any>().`$ref`("#/components/schemas/Renamed")
+        for (base in listOf(ref, source)) {
+            val operation = operation("201", base)
+            val components = Components().addSchemas("Renamed", source)
+            val stem = if (base === ref) "RenamedWithoutData" else "CommonApiResponseWithoutData"
+            val occupied = StringSchema()
+            components.addSchemas(stem, occupied)
+            val doc = OpenAPI().components(components).path("/test", PathItem().get(operation))
+
+            customize(operation, method)
+            SwaggerConfig(SwaggerProperties()).emptyEnvelopeCustomizer().customise(doc)
+
+            val emptyRef = schema(operation, "201").allOf.single().`$ref`
+            val empty = components.schemas.getValue(emptyRef.removePrefix("#/components/schemas/"))
+            assertEquals(source.description, empty.description)
+            assertEquals(source.deprecated, empty.deprecated)
+            assertEquals(source.extensions, empty.extensions)
+            assertEquals("saved", empty.properties.getValue("message").example)
+            assertEquals(listOf("message"), empty.required)
+            assertFalse(empty.properties.containsKey("data"))
+            assertTrue(source.properties.containsKey("data"))
+            assertTrue(source.required.contains("data"))
+            assertSame(occupied, components.schemas[stem])
+        }
+    }
+
+    @Test
+    fun `a collection of empty responses is a payload`() {
+        val array = Schema<Any>().type("array")
+        val operation = operation("200", array)
+
+        customize(operation, "collection")
+
+        assertSame(array, schema(operation, "200").properties["data"])
     }
 
     @Test
@@ -224,12 +276,27 @@ class SwaggerConfigTest {
         assertFalse(envelope.required.orEmpty().contains("data"))
     }
 
-    private fun convertEnvelope(data: Schema<*>): Schema<*> {
+    @Test
+    fun `converter recognizes a generic envelope resolved by Jackson 3`() {
+        val type = mapper.typeFactory.constructParametricType(CommonApiResponse::class.java, String::class.java)
+        val data = StringSchema()
+
+        val envelope = convertEnvelope(data, type)
+
+        assertSame(data, envelope.properties["data"])
+        assertFalse(envelope.required.contains("data"))
+        assertEquals(HttpStatus.entries.map { it.toString() }, envelope.properties.getValue("status").enum)
+    }
+
+    private fun convertEnvelope(
+        data: Schema<*>,
+        type: Type = CommonApiResponse::class.java,
+    ): Schema<*> {
         val envelope = ObjectSchema().addProperty("status", StringSchema()).addProperty("data", data)
         envelope.required = listOf("status", "data")
         val converter = SwaggerConfig(SwaggerProperties()).commonApiResponseModelConverter()
         val delegate = ModelConverter { _, _, _ -> envelope }
-        return ModelConverterContextImpl(listOf(converter, delegate)).resolve(AnnotatedType(CommonApiResponse::class.java))
+        return ModelConverterContextImpl(listOf(converter, delegate)).resolve(AnnotatedType(type))
     }
 
     private fun operation(
@@ -274,5 +341,11 @@ class SwaggerConfigTest {
         fun wrapped(): CommonApiResponse<String> = CommonApiResponse.success("OK", "sample")
 
         fun entity(): ResponseEntity<CommonApiResponse<String>> = ResponseEntity.ok(wrapped())
+
+        fun empty(): CommonApiResponse<Nothing> = CommonApiResponse.success("OK")
+
+        fun emptyEntity(): ResponseEntity<CommonApiResponse<Nothing>> = ResponseEntity.ok(empty())
+
+        fun collection(): ResponseEntity<List<CommonApiResponse<Nothing>>> = ResponseEntity.ok(listOf(empty()))
     }
 }

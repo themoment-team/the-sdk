@@ -4,24 +4,32 @@ import io.swagger.v3.core.converter.AnnotatedType
 import io.swagger.v3.core.converter.ModelConverter
 import io.swagger.v3.core.converter.ModelConverters
 import io.swagger.v3.core.util.Json
+import io.swagger.v3.core.util.ModelCopy
 import io.swagger.v3.oas.annotations.OpenAPIDefinition
 import io.swagger.v3.oas.annotations.info.Info
 import io.swagger.v3.oas.annotations.responses.ApiResponse
+import io.swagger.v3.oas.models.Components
 import io.swagger.v3.oas.models.Operation
 import io.swagger.v3.oas.models.media.IntegerSchema
 import io.swagger.v3.oas.models.media.ObjectSchema
 import io.swagger.v3.oas.models.media.Schema
 import io.swagger.v3.oas.models.media.StringSchema
+import org.springdoc.core.customizers.OpenApiCustomizer
 import org.springdoc.core.customizers.OperationCustomizer
 import org.springdoc.core.models.GroupedOpenApi
+import org.springdoc.core.properties.SpringDocConfigProperties
+import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
+import org.springframework.core.KotlinDetector
 import org.springframework.core.ResolvableType
 import org.springframework.core.annotation.AnnotatedElementUtils
 import org.springframework.http.HttpEntity
 import org.springframework.http.HttpStatus
+import org.springframework.web.method.HandlerMethod
 import team.themoment.sdk.config.SwaggerProperties
 import team.themoment.sdk.response.CommonApiResponse
+import kotlin.reflect.jvm.kotlinFunction
 
 @OpenAPIDefinition(
     info =
@@ -32,9 +40,27 @@ import team.themoment.sdk.response.CommonApiResponse
         ),
 )
 @Configuration
-class SwaggerConfig(
-    private val swaggerProperties: SwaggerProperties,
-) {
+class SwaggerConfig {
+    private val swaggerProperties: SwaggerProperties
+    private val springDocProperties: SpringDocConfigProperties?
+
+    @Autowired
+    constructor(swaggerProperties: SwaggerProperties, springDocProperties: SpringDocConfigProperties?) {
+        this.swaggerProperties = swaggerProperties
+        this.springDocProperties = springDocProperties
+    }
+
+    constructor(swaggerProperties: SwaggerProperties) : this(swaggerProperties, null)
+
+    private val rawEnvelopeRef by lazy {
+        springDocProperties?.let {
+            ModelConverters
+                .getInstance(it.isOpenapi31)
+                .resolveAsResolvedSchema(AnnotatedType(CommonApiResponse::class.java).resolveAsRef(true))
+                .schema.`$ref`
+        }
+    }
+
     @Bean
     fun operationCustomizer(): OperationCustomizer =
         OperationCustomizer { operation, handlerMethod ->
@@ -51,7 +77,8 @@ class SwaggerConfig(
                     AnnotatedElementUtils.findMergedRepeatableAnnotations(handlerMethod.beanType, ApiResponse::class.java) +
                         AnnotatedElementUtils.findMergedRepeatableAnnotations(handlerMethod.method, ApiResponse::class.java)
                 ).associateBy { it.responseCode }
-            addResponseBodyWrapperSchemaExample(operation, returnsEnvelope, declaredResponses)
+            val returnsEmptyEnvelope = returnsEnvelope && handlerMethod.hasNothingPayload()
+            addResponseBodyWrapperSchemaExample(operation, returnsEnvelope, returnsEmptyEnvelope, declaredResponses)
 
             operation
         }
@@ -63,6 +90,7 @@ class SwaggerConfig(
             .group(swaggerProperties.group)
             .pathsToMatch(*swaggerProperties.pathsToMatch.toTypedArray())
             .addOperationCustomizer(operationCustomizer)
+            .addOpenApiCustomizer(emptyEnvelopeCustomizer())
             .build()
 
     @Bean
@@ -86,16 +114,22 @@ class SwaggerConfig(
             schema
         }
 
+    private fun HandlerMethod.hasNothingPayload(): Boolean {
+        // Kotlin erases CommonApiResponse<Nothing> to the raw class in the JVM signature.
+        if (!KotlinDetector.isKotlinType(method.declaringClass)) return false
+        val declared = method.kotlinFunction?.returnType ?: return false
+        val envelope = if (declared.classifier == CommonApiResponse::class) declared else declared.arguments.firstOrNull()?.type
+        if (envelope?.classifier != CommonApiResponse::class) return false
+        val payload = envelope.arguments.singleOrNull()?.type
+        return payload?.classifier == Nothing::class
+    }
+
     private fun addResponseBodyWrapperSchemaExample(
         operation: Operation,
         returnsEnvelope: Boolean,
+        returnsEmptyEnvelope: Boolean,
         declaredResponses: Map<String, ApiResponse>,
     ) {
-        val commonResponseRef =
-            ModelConverters
-                .getInstance()
-                .resolveAsResolvedSchema(AnnotatedType(CommonApiResponse::class.java).resolveAsRef(true))
-                .schema.`$ref`
         operation.responses?.forEach { (responseCode, response) ->
             val status = responseCode.toIntOrNull()?.let(HttpStatus::resolve) ?: return@forEach
             if (status in setOf(HttpStatus.NO_CONTENT, HttpStatus.RESET_CONTENT, HttpStatus.NOT_MODIFIED)) {
@@ -104,26 +138,71 @@ class SwaggerConfig(
             }
             val declaredContent = declaredResponses[responseCode]?.content.orEmpty()
             response.content?.forEach media@{ (contentType, mediaType) ->
-                val explicitlyDefined =
-                    declaredContent.any {
-                        it.schemaProperties.isNotEmpty() && (it.mediaType.isEmpty() || it.mediaType == contentType)
-                    }
-                if (explicitlyDefined) return@media
+                val declarations = declaredContent.filter { it.mediaType.isEmpty() || it.mediaType == contentType }
+                if (declarations.any { it.schemaProperties.isNotEmpty() }) return@media
                 val originalSchema = mediaType.schema ?: return@media
                 if (originalSchema is WrappedResponseSchema) return@media
-                val alreadyWrapped = returnsEnvelope || originalSchema.`$ref` != null && originalSchema.`$ref` == commonResponseRef
+                val alreadyWrapped = returnsEnvelope || (originalSchema.`$ref` != null && originalSchema.`$ref` == rawEnvelopeRef)
                 if (!status.is2xxSuccessful && !alreadyWrapped) return@media
-                mediaType.schema = wrapSchema(originalSchema, status, alreadyWrapped)
+                val hasExplicitSchema =
+                    declarations.any {
+                        val implementation = it.schema.implementation
+                        (implementation != Void::class && implementation != CommonApiResponse::class) || it.schema.ref.isNotEmpty()
+                    }
+                val wrapper =
+                    if (returnsEmptyEnvelope && !hasExplicitSchema) {
+                        EmptyEnvelopeResponseSchema()
+                    } else {
+                        WrappedResponseSchema()
+                    }
+                mediaType.schema = wrapper.wrapSchema(originalSchema, status, alreadyWrapped)
             }
         }
     }
 
-    private fun wrapSchema(
+    // At this point springdoc has assembled the document, including schemas from application converters.
+    @Bean
+    fun emptyEnvelopeCustomizer(): OpenApiCustomizer =
+        OpenApiCustomizer { document ->
+            val components = document.components ?: return@OpenApiCustomizer
+            document.paths
+                ?.values
+                .orEmpty()
+                .asSequence()
+                .flatMap { it.readOperations() }
+                .flatMap { it.responses?.values.orEmpty() }
+                .flatMap { it.content?.values.orEmpty() }
+                .mapNotNull { it.schema as? EmptyEnvelopeResponseSchema }
+                .forEach { wrapper ->
+                    val base = wrapper.allOf.first()
+                    wrapper.allOf[0] = components.withoutData(base)
+                }
+        }
+
+    private fun Components.withoutData(base: Schema<*>): Schema<*> {
+        val ref = base.`$ref`
+        val refPrefix = "#/components/schemas/"
+        if (ref != null && !ref.startsWith(refPrefix)) return base
+        val source = if (ref == null) base else schemas?.get(ref.removePrefix(refPrefix)) ?: return base
+        if (source.properties?.containsKey("data") != true) return base
+
+        val empty = ModelCopy.deepCopy(source)
+        empty.properties.remove("data")
+        empty.required = empty.required?.filterNot { it == "data" }?.takeIf { it.isNotEmpty() }
+        val stem = (ref?.removePrefix(refPrefix) ?: CommonApiResponse::class.java.simpleName) + "WithoutData"
+        var name = stem
+        var suffix = 2
+        while (schemas?.get(name)?.let { it != empty } == true) name = stem + suffix++
+        if (schemas?.containsKey(name) != true) addSchemas(name, empty)
+        return (if (ref == null) Schema<Any>() else ModelCopy.deepCopy(base)).apply { `$ref` = refPrefix + name }
+    }
+
+    private fun WrappedResponseSchema.wrapSchema(
         originalSchema: Schema<*>,
         status: HttpStatus,
         alreadyWrapped: Boolean,
     ): Schema<*> =
-        WrappedResponseSchema().apply {
+        apply {
             required = listOf("status", "code", "message")
             addProperty(
                 "status",
@@ -157,5 +236,7 @@ class SwaggerConfig(
         return true
     }
 
-    private class WrappedResponseSchema : ObjectSchema()
+    private open class WrappedResponseSchema : ObjectSchema()
+
+    private class EmptyEnvelopeResponseSchema : WrappedResponseSchema()
 }

@@ -4,15 +4,15 @@ import com.vanniktech.maven.publish.SourcesJar
 import org.jetbrains.kotlin.gradle.plugin.getKotlinPluginVersion
 
 plugins {
-    id("org.jetbrains.kotlin.jvm") version "2.2.21"
-    id("org.jetbrains.kotlin.plugin.spring") version "2.2.21"
+    id("org.jetbrains.kotlin.jvm") version "2.3.21"
+    id("org.jetbrains.kotlin.plugin.spring") version "2.3.21"
     id("java-library")
     id("com.vanniktech.maven.publish") version "0.37.0"
     id("org.jlleitschuh.gradle.ktlint") version "14.0.1"
 }
 
 group = "io.github.themoment-team"
-version = "2.0.1"
+version = "2.0.2"
 
 java {
     toolchain {
@@ -27,13 +27,17 @@ repositories {
 }
 
 val kotlinVersion = getKotlinPluginVersion()
-val springBootVersion = "4.0.9"
-val springdocVersion = "3.0.3"
+val springBootVersion = "4.1.3"
+val springdocVersion = "3.2.1"
+val jacksonVersion = "3.3.0"
+val springBootBom = "org.springframework.boot:spring-boot-dependencies"
+val jacksonBom = "tools.jackson:jackson-bom"
 
 dependencies {
     // Spring Boot BOM: 이 프로젝트의 컴파일/테스트 버전 정렬에만 사용 (소비자에게 버전 constraint를 전파하지 않음)
-    compileOnly(platform("org.springframework.boot:spring-boot-dependencies:$springBootVersion"))
-    testImplementation(platform("org.springframework.boot:spring-boot-dependencies:$springBootVersion"))
+    compileOnly(enforcedPlatform("$springBootBom:$springBootVersion"))
+    testImplementation(enforcedPlatform("$springBootBom:$springBootVersion"))
+    testRuntimeOnly(enforcedPlatform("$jacksonBom:$jacksonVersion"))
 
     // Kotlin: 발행 메타데이터에 버전이 빠지지 않도록 플러그인 버전으로 고정
     api("org.jetbrains.kotlin:kotlin-reflect:$kotlinVersion")
@@ -45,7 +49,9 @@ dependencies {
     compileOnly("com.fasterxml.jackson.core:jackson-annotations")
     compileOnly("org.slf4j:slf4j-api")
 
-    // Swagger/OpenAPI (springdoc 3.0.x = Spring Boot 4.0.x)
+    // springdoc 3.2.1부터 Swagger 문서 생성에도 Jackson 3을 사용한다.
+    api(platform("$jacksonBom:$jacksonVersion"))
+    implementation("tools.jackson.core:jackson-databind")
     api("org.springdoc:springdoc-openapi-starter-webmvc-ui:$springdocVersion")
 
     // Testing

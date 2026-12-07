@@ -2,7 +2,6 @@ package team.themoment.sdk.autoconfigure
 
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
-import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.springframework.beans.factory.annotation.Autowired
@@ -222,17 +221,29 @@ class SdkIntegrationTest {
             jsonPath("$.status") { value("201 CREATED") }
             jsonPath("$.data") { doesNotExist() }
         }
-        val json =
-            mockMvc
-                .get("/v3/api-docs")
-                .andExpect { status { isOk() } }
-                .andReturn()
-                .response.contentAsString
-        val document = JsonMapper.builder().build().readTree(json)
-        val schema = document["paths"]["/v1/created-without-data"]["get"]["responses"]["201"]["content"]["*/*"]["schema"]
-        assertNotNull(schema)
-        val ref = schema["allOf"][0]["\$ref"].asString().substringAfterLast('/')
-        assertFalse(document["components"]["schemas"][ref]["properties"].has("data"))
+        for (docsPath in listOf("/v3/api-docs", "/v3/api-docs/API")) {
+            val json =
+                mockMvc
+                    .get(docsPath)
+                    .andExpect { status { isOk() } }
+                    .andReturn()
+                    .response.contentAsString
+            val document = JsonMapper.builder().build().readTree(json)
+
+            fun envelopeRef(
+                path: String,
+                code: String,
+            ): String =
+                document["paths"][path]["get"]["responses"][code]["content"]["*/*"]["schema"]["allOf"][0].required("\$ref").asString()
+
+            val ref = envelopeRef("/v1/created-without-data", "201")
+            assertEquals(ref, envelopeRef("/v1/entity-without-data", "200"))
+            val properties = document.at(ref.removePrefix("#")).required("properties")
+            assertEquals(setOf("status", "code", "message"), properties.propertyNames().toSet())
+            assertTrue(properties.required("status").required("enum").any { it.asString() == "201 CREATED" })
+            val sharedRef = envelopeRef("/v1/unknown-data", "200")
+            assertTrue(document.at(sharedRef.removePrefix("#")).required("properties").has("data"))
+        }
     }
 
     @Test

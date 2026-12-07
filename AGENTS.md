@@ -11,7 +11,7 @@ Always respond in Korean.
 A modular Spring Boot SDK library (not an application) distributed via Maven Central (`io.github.themoment-team:the-sdk`). It provides reusable auto-configured components for Spring Boot projects: HTTP logging, response wrapping, Swagger/OpenAPI setup, and exception handling.
 
 - **Language**: Kotlin, Java 17 toolchain
-- **Framework**: Spring Boot 4.0.x (springdoc-openapi 3.0.x)
+- **Framework**: Spring Boot 4.1+ (springdoc-openapi 3.2.1, Jackson 3)
 - **Build**: Gradle (Kotlin DSL) 9.2
 - **Package root**: `team.themoment.sdk`
 

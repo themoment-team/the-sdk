@@ -3,79 +3,53 @@
 :toc-title: 목차
 :sectanchors:
 :sectlinks:
-:sectnums:
 
-재사용 가능한 Spring Boot 컴포넌트를 위한 모듈형 SDK입니다.
-
-== 주요 기능
-
-* *로깅 필터*: HTTP 요청/응답 자동 로깅 및 커스텀 제외 패턴 지원
-* *응답 래퍼*: 일관된 형식의 API 응답 자동 래핑
-* *Swagger 설정*: 사전 구성된 Swagger/OpenAPI 문서화
-* *예외 핸들러*: 영어/한국어 메시지 지원 글로벌 예외 처리
+Spring Boot MVC 애플리케이션의 HTTP 요청과 응답을 기록하고, 컨트롤러 응답과 OpenAPI 문서에 같은 응답 형식을 적용합니다.
 
 == 설치
 
-=== 요구 사항
+SDK 2.0.2는 Java 17 이상에서 동작합니다. 애플리케이션의 Spring Boot 버전에 맞춰 SDK를 선택하세요.
 
-* Java 17 이상
-* Spring Boot 4.0.x (`spring-boot-starter-web` 필요)
-* 1.x 버전은 Spring Boot 3.x 기준입니다. Spring Boot 4로 전환하면서 2.0부터 Spring Boot 4.0.x가 필요합니다.
-
-=== 1.x에서 2.0으로 마이그레이션
-
-2.0부터 SDK는 Spring Boot 관련 의존성과 버전 관리(BOM)를 소비자 프로젝트에 전파하지 않습니다. 아래 항목은 소비자 프로젝트에서 직접 준비해야 합니다.
-
-[cols="2,3"]
+[cols="1,1",options="header"]
 |===
-|항목 |준비 방법
-
-|Spring Boot 버전 관리
-|`org.springframework.boot` 플러그인 또는 `platform("org.springframework.boot:spring-boot-dependencies:4.0.x")` 사용
-
-|`spring-boot-starter-web`
-|직접 선언 (`spring-boot-autoconfigure`, `slf4j-api`, `jackson-annotations`도 여기에 포함됨)
-
-|`jackson-module-kotlin`
-|1.x가 전달하던 Jackson 2용 모듈은 제거됨. Kotlin 프로젝트는 Jackson 3용 `tools.jackson.module:jackson-module-kotlin`을 직접 선언
+|Spring Boot |SDK
+|4.1 이상 |2.0.2
+|4.0.x |2.0.1
+|3.x |1.x
 |===
+
+Spring Boot 4.1.3을 쓰는 Kotlin 애플리케이션의 `build.gradle.kts` 예시입니다.
 
 [source,kotlin]
 ----
 plugins {
-    id("org.springframework.boot") version "4.0.9"
+    kotlin("jvm") version "2.3.21"
+    kotlin("plugin.spring") version "2.3.21"
+    id("org.springframework.boot") version "4.1.3"
 }
 
-dependencies {
-    implementation(platform(org.springframework.boot.gradle.plugin.SpringBootPlugin.BOM_COORDINATES))
-    implementation("org.springframework.boot:spring-boot-starter-web")
-    implementation("tools.jackson.module:jackson-module-kotlin")
-    implementation("io.github.themoment-team:the-sdk:2.0.1")
-}
-----
-
-NOTE: Spring Boot 4는 Jackson 3을 사용하며 enum을 기본적으로 `toString()`으로 직렬화합니다. `CommonApiResponse.status`도 이 기본값을 따라 `"200 OK"`, `"201 CREATED"` 형식으로 출력됩니다.
-
-=== Maven Central 사용
-
-SDK는 Maven Central에 배포됩니다. 별도 저장소 설정 없이 `mavenCentral()`만 있으면 됩니다:
-
-[source,kotlin]
-----
 repositories {
     mavenCentral()
 }
 
 dependencies {
-    implementation("io.github.themoment-team:the-sdk:2.0.1")
+    implementation(enforcedPlatform(org.springframework.boot.gradle.plugin.SpringBootPlugin.BOM_COORDINATES))
+    implementation(enforcedPlatform("tools.jackson:jackson-bom:3.3.0"))
+    implementation("org.springframework.boot:spring-boot-starter-web")
+    implementation("tools.jackson.module:jackson-module-kotlin")
+    implementation("io.github.themoment-team:the-sdk:2.0.2")
 }
 ----
 
-NOTE: 이전 버전은 JitPack(`com.github.themoment-team:the-sdk`)으로 배포되었습니다. Maven Central 배포부터는 좌표가 `io.github.themoment-team:the-sdk`로 바뀌며, 패키지명(`team.themoment.sdk`)은 그대로입니다.
+SDK 2.0.2는 springdoc 3.2.1과 Jackson 3.3.0 BOM을 제공합니다. OpenAPI 문서 생성에도 Jackson 3을 사용합니다.
+위 예시에서 Jackson BOM 한 줄을 빼면 Spring Boot BOM이 지정한 버전을 사용합니다. Spring Boot 4.1.3과 4.2.0에서는 Jackson 3.1.8입니다.
+
+1.x에서 올릴 때는 애플리케이션에 Spring Boot BOM과 ``spring-boot-starter-web``을 직접 선언하세요. Kotlin 앱은 Jackson 3용 ``tools.jackson.module:jackson-module-kotlin``도 추가하세요.
+JitPack을 사용하던 프로젝트는 의존성 좌표를 ``com.github.themoment-team:the-sdk``에서 ``io.github.themoment-team:the-sdk``로 바꾸세요. 패키지명은 ``team.themoment.sdk``입니다.
 
 == 설정
 
-모든 기능은 기본적으로 자동 구성되고 활성화됩니다. `application.yml` 에서 커스터마이징할 수 있습니다:
+네 기능은 기본으로 켜져 있습니다. 필요한 항목만 ``application.yml``에 지정하세요. 아래는 기본값입니다.
 
 [source,yaml]
 ----
@@ -85,95 +59,54 @@ sdk:
     not-logging-urls:
       - "/v3/api-docs/**"
       - "/swagger-ui/**"
-
   response:
     enabled: true
     not-wrapping-urls:
       - "/v3/api-docs/**"
       - "/v3/api-docs"
       - "/swagger-ui/**"
-
   swagger:
     enabled: true
-    title: "API Documentation"
-    description: "API Documentation"
-    version: "v1"
     group: "API"
     paths-to-match:
       - "/v1/**"
-
   exception:
     enabled: true
     use-english-message: true
 ----
 
-== 사용법
+``not-logging-urls``와 ``not-wrapping-urls``에는 Ant 경로 패턴을 사용합니다. ``/actuator/**``도 제외하는 예시는 link:src/main/resources/application.yml.example[application.yml.example]에서 확인할 수 있습니다.
 
-=== 로깅 필터 (sdk.logging)
+== HTTP 로그
 
-SDK를 추가하면 모든 HTTP 요청과 응답에 구조화된 로그가 자동으로 기록됩니다. 각 요청/응답 쌍은 동일한 UUID(`Log-ID`)로 연결되어 추적이 가능합니다.
+``LoggingFilter``는 요청과 응답을 각각 ``INFO``로 기록합니다. 한 요청의 두 로그는 같은 UUID(`Log-ID`)를 사용합니다.
 
-NOTE: 로깅을 위해 요청 본문을 먼저 읽으므로, `application/x-www-form-urlencoded` POST 요청의 파라미터는 서블릿 컨테이너 대신 SDK가 캐시한 본문에서 복원합니다. 이때 컨테이너의 `maxPostSize`, `maxParameterCount` 제한은 적용되지 않고, 잘못 인코딩된 파라미터는 건너뜁니다(DEBUG 로그에 이름만 남깁니다). 큰 form 본문을 받거나 비밀 정보가 담긴 엔드포인트(예: OAuth token)는 `not-logging-urls`에 추가하는 것을 권장합니다.
-
-==== 요청 로그 포맷
-
-일반 요청:
-
-[source]
-----
-Log-ID: {UUID}, IP: {remoteAddr}, URI: {path}, Http-Method: {method}, Params: {queryString}, Content-Type: {type}, User-Cookies: {name=value, ...}, User-Agent: {agent}, Request-Body: {singleLineBody}
-----
-
-multipart 요청:
-
-[source]
-----
-Log-ID: {UUID}, IP: {remoteAddr}, URI: {path}, Http-Method: {method}, Params: {queryString}, Content-Type: {type}, Content-Length: {bytes}, User-Cookies: {name=value, ...}, User-Agent: {agent}, Request-Body: [multipart: name={field}, filename={file}, size={bytes}B, contentType={type} | ...]
-----
-
-==== 응답 로그 포맷
-
-[source]
-----
-Log-ID: {UUID}, Status-Code: {code}, Content-Type: {type}, Response Time: {ms}ms, Response-Body: {singleLineBody}
-----
-
-==== 엣지케이스 처리
-
-[cols="1,2", options="header"]
+[cols="1,4",options="header"]
 |===
-| 상황 | 동작
-
-| multipart 요청
-| `Content-Length` 헤더를 추가로 기록하고, Request-Body에는 바이너리 내용 대신 각 파트의 `name`, `filename`, `size`, `contentType` 메타데이터를 기록 (`[multipart: ...]`)
-
-| 빈 요청 바디
-| `[empty]` 로 기록
-
-| 쿠키 없음
-| `[none]` 으로 기록
+|로그 |기록 항목
+|요청 |클라이언트 IP, URI, HTTP 메서드, 쿼리 문자열, 콘텐츠 유형, 쿠키, User-Agent, 요청 본문
+|응답 |HTTP 상태 코드, 콘텐츠 유형, 처리 시간(ms), 응답 본문
 |===
 
-==== 설정 옵션
+요청 본문이 비어 있으면 `[empty]`, 쿠키가 없으면 ``[none]``으로 표시합니다.
+멀티파트 요청에서는 ``Content-Length``와 각 파트의 이름 및 크기를 기록합니다. 파일명과 콘텐츠 유형은 값이 있을 때만 기록합니다. 파트가 없으면 `[multipart: no parts]`, 파트를 읽지 못하면 ``[multipart omitted]``로 표시합니다.
 
-[cols="2,1,3", options="header"]
-|===
-| 옵션 | 기본값 | 설명
+`application/x-www-form-urlencoded` POST 요청에서는 필터가 캐시한 본문에서 폼 파라미터를 읽습니다.
+쿼리와 본문에 같은 이름이 있으면 쿼리 값이 먼저 옵니다. 인코딩이 잘못된 항목은 건너뛰고 이름만 ``DEBUG``로 기록합니다.
+이 처리에는 서블릿 컨테이너의 ``maxPostSize``와 `maxParameterCount` 제한이 적용되지 않습니다. 큰 폼이나 토큰을 받는 경로는 ``sdk.logging.not-logging-urls``에 추가해 본문 캐싱과 로깅에서 제외할 수 있습니다.
 
-| `sdk.logging.enabled`
-| `true`
-| 로깅 필터 활성화 여부
+== 컨트롤러 응답
 
-| `sdk.logging.not-logging-urls`
-| `["/v3/api-docs/**", "/swagger-ui/**"]`
-| 로깅에서 제외할 Ant 패턴 URL 목록
-|===
+``ApiResponseWrapper``는 컨트롤러가 반환한 객체나 컬렉션을 ``CommonApiResponse.data``에 담습니다.
 
-=== 응답 래퍼 (sdk.response)
-
-컨트롤러의 모든 반환값을 자동으로 일관된 JSON 형식으로 래핑합니다. `ResponseBodyAdvice` 로 구현되어 있으며 별도 코드 없이 동작합니다.
-
-==== 응답 구조
+[source,kotlin]
+----
+@RestController
+class UserController {
+    @GetMapping("/v1/users")
+    fun users(): List<String> = listOf("민수")
+}
+----
 
 [source,json]
 ----
@@ -181,299 +114,86 @@ Log-ID: {UUID}, Status-Code: {code}, Content-Type: {type}, Response Time: {ms}ms
   "status": "200 OK",
   "code": 200,
   "message": "OK",
-  "data": <컨트롤러 반환값>
+  "data": ["민수"]
 }
 ----
 
-==== 케이스별 동작
+``@ResponseStatus``나 ``ResponseEntity``로 지정한 HTTP 상태가 본문에도 반영됩니다. Jackson 3 기본 설정에서 ``status``는 `HttpStatus.toString()` 값입니다.
 
-[cols="2,1,2", options="header"]
+[cols="2,3",options="header"]
 |===
-| 반환값 | HTTP Status | 동작
-
-| 일반 객체 / 컬렉션
-| 설정된 상태 (기본 200 OK)
-| 해당 상태의 `CommonApiResponse`로 자동 래핑. 204, 205, 304는 body 없음
-
-| `null`
-| 설정된 상태 (200이면 204 No Content)
-| body 없음
-
-| `CommonApiResponse` 직접 반환
-| `CommonApiResponse` 내 status
-| 그대로 통과 (이중 래핑 없음)
-
-| 4xx/5xx Map (Spring 에러)
-| 원래 status
-| `CommonApiResponse.error(...)` 형식으로 래핑
+|컨트롤러 반환값 또는 응답 상태 |클라이언트가 받는 응답
+|객체 또는 컬렉션 |지정한 상태의 공통 응답. 204, 205, 304이면 본문 생략
+|`null` |빈 본문. 상태가 200이면 204로 변경하고, 그 외에는 지정한 상태 유지
+|`CommonApiResponse` |객체의 ``status``를 HTTP 상태로 사용하고 해당 객체를 본문으로 전달
+|Spring 오류 응답 Map |정수 ``status``가 표준 4xx 또는 5xx이면 해당 상태의 ``CommonApiResponse.error``로 변환
+|``HttpStatus``에 없는 상태 코드로 반환한 일반 객체 |지정한 HTTP 상태와 원본 본문 전달
 |===
 
-`@ResponseStatus` 또는 `ResponseEntity`로 지정한 HTTP 상태를 유지하고, 본문의 `status`, `code`, `message`도 해당 상태에 맞춥니다. 예를 들어 일반 DTO에 201을 지정하면 `"201 CREATED"`, `201`, `"Created"`로 래핑합니다. `HttpStatus`에 없는 비표준 상태 코드는 공통 응답으로 표현할 수 없으므로 HTTP 상태와 본문을 그대로 전달합니다.
+메시지를 직접 지정할 때는 `CommonApiResponse.success(message)`(200), `created(message)`(201), ``error(message, status)``를 사용하세요.
+``success``와 ``created``는 두 번째 인자로 데이터를 받습니다. ``data``가 ``null``이면 JSON에서 생략합니다.
 
-==== 컨트롤러 예시
+== 예외 처리
+
+``GlobalExceptionHandler``는 ``ExpectedException``을 공통 오류 응답으로 변환합니다. 이 예외는 스택 트레이스를 수집하지 않습니다.
 
 [source,kotlin]
 ----
-@RestController
-class MyController {
-    @GetMapping("/users")
-    fun getUsers(): List<User> {
-        // 반환 타입: CommonApiResponse<List<User>>
-        return userService.findAll()
-    }
-}
+throw ExpectedException("사용자를 찾을 수 없습니다", HttpStatus.NOT_FOUND)
 ----
-
-==== 수동 응답 제어
-
-응답 형식을 직접 제어하고 싶다면 `CommonApiResponse` 의 팩토리 메서드를 사용하세요:
-
-[source,kotlin]
-----
-import team.themoment.sdk.response.CommonApiResponse
-
-@GetMapping("/custom")
-fun custom(): CommonApiResponse<String> {
-    return CommonApiResponse.success("커스텀 메시지", "데이터")
-}
-----
-
-사용 가능한 팩토리 메서드:
-
-[cols="2,1,2", options="header"]
-|===
-| 메서드 | HTTP Status | 설명
-
-| `success(message)`
-| 200 OK
-| data 없음
-
-| `success(message, data)`
-| 200 OK
-| data 포함
-
-| `created(message)`
-| 201 Created
-| data 없음
-
-| `created(message, data)`
-| 201 Created
-| data 포함
-
-| `error(message, status)`
-| 지정한 status
-| data 없음
-|===
-
-==== 설정 옵션
-
-[cols="2,1,3", options="header"]
-|===
-| 옵션 | 기본값 | 설명
-
-| `sdk.response.enabled`
-| `true`
-| 응답 래퍼 활성화 여부
-
-| `sdk.response.not-wrapping-urls`
-| `["/v3/api-docs/**", "/v3/api-docs", "/swagger-ui/**"]`
-| 래핑에서 제외할 Ant 패턴 URL 목록
-|===
-
-=== 예외 처리 (sdk.exception)
-
-`ExpectedException` 을 발생시키면 `GlobalExceptionHandler` 가 자동으로 처리하여 일관된 `CommonApiResponse` 형식으로 응답합니다.
-
-==== 기본 사용법
-
-[source,kotlin]
-----
-import team.themoment.sdk.exception.ExpectedException
-import org.springframework.http.HttpStatus
-
-// 커스텀 메시지 사용
-throw ExpectedException("User not found", HttpStatus.NOT_FOUND)
-
-// reasonPhrase 자동 사용 ("Not Found")
-throw ExpectedException(HttpStatus.NOT_FOUND)
-----
-
-==== 응답 예시
 
 [source,json]
 ----
 {
-  "status": "NOT_FOUND",
+  "status": "404 NOT_FOUND",
   "code": 404,
-  "message": "User not found"
+  "message": "사용자를 찾을 수 없습니다"
 }
 ----
 
-==== 성능 이점
+``ExpectedException(HttpStatus.NOT_FOUND)``처럼 상태만 넘기면 메시지는 ``Not Found``입니다.
+``sdk.exception.use-english-message``를 ``false``로 설정하면 빈 메시지와 HTTP 기본 메시지를 아래와 같이 바꿉니다. 직접 지정한 다른 메시지는 그대로 전달합니다.
 
-`ExpectedException` 은 `fillInStackTrace()` 를 오버라이드하여 스택 트레이스 수집을 생략합니다. 예외 생성 비용이 줄어들어 비즈니스 로직 오류 처리에 적합합니다.
-
-==== 한국어 메시지 (`use-english-message: false`)
-
-`use-english-message: false` 로 설정하면 HTTP 상태 코드에 해당하는 한국어 메시지가 자동으로 적용됩니다.
-
-커스텀 메시지(`ExpectedException("User not found", HttpStatus.NOT_FOUND)`)를 사용한 경우에는 언어 설정과 무관하게 지정한 메시지가 그대로 사용됩니다.
-
-[cols="1,2", options="header"]
+[cols="1,3",options="header"]
 |===
-| HTTP Status | 한국어 메시지
-
-| 400 Bad Request
-| 잘못된 요청입니다
-
-| 401 Unauthorized
-| 인증이 필요합니다
-
-| 403 Forbidden
-| 접근 권한이 없습니다
-
-| 404 Not Found
-| 요청한 리소스를 찾을 수 없습니다
-
-| 405 Method Not Allowed
-| 허용되지 않은 메서드입니다
-
-| 409 Conflict
-| 요청이 충돌했습니다
-
-| 500 Internal Server Error
-| 서버 내부 오류가 발생했습니다
-
-| 503 Service Unavailable
-| 서비스를 사용할 수 없습니다
-
-| 기타
-| 오류가 발생했습니다
+|HTTP 상태 |한국어 메시지
+|400 |잘못된 요청입니다
+|401 |인증이 필요합니다
+|403 |접근 권한이 없습니다
+|404 |요청한 리소스를 찾을 수 없습니다
+|405 |허용되지 않은 메서드입니다
+|409 |요청이 충돌했습니다
+|500 |서버 내부 오류가 발생했습니다
+|503 |서비스를 사용할 수 없습니다
+|그 외 |오류가 발생했습니다
 |===
 
-==== 설정 옵션
+== Swagger와 OpenAPI
 
-[cols="2,1,3", options="header"]
+기본 문서 주소는 ``/v3/api-docs``입니다. ``/v3/api-docs/API``에서는 `/v1/**` 경로만 볼 수 있습니다.
+그룹 이름은 `sdk.swagger.group`, 그룹에 포함할 경로는 ``sdk.swagger.paths-to-match``로 바꿉니다.
+SDK 2.0.2에서는 ``sdk.swagger``의 `title`, `description`, `version` 값을 바꿔도 문서 제목과 설명은 `API Documentation`, 버전은 ``v1``로 표시됩니다.
+
+응답 코드가 201이면 문서에도 `"status": "201 CREATED"`, ``"code": 201``이 표시됩니다.
+``CommonApiResponse<T>``의 ``data``에는 ``T``의 스키마를 사용하고, ``CommonApiResponse<Nothing>``에서는 ``data``를 생략합니다.
+
+* 같은 엔드포인트가 DTO 또는 ``null``을 반환하면 ``@ApiResponses``에 200과 본문 없는 204를 함께 선언하세요. 항상 본문이 없으면 ``@ResponseStatus(HttpStatus.NO_CONTENT)``로 표시하세요.
+* `2XX`, `4XX`, `5XX`, ``default``처럼 상태 코드가 하나로 정해지지 않은 응답은 ``@ApiResponse``에 스키마와 예시를 직접 지정하세요.
+* ``@ApiResponse``의 ``content.schemaProperties``에는 공통 필드와 ``data``를 포함한 최종 응답 구조를 작성하세요. SDK는 해당 상태 코드와 미디어 타입에 이 선언을 사용합니다.
+
+== Kotlin 로거
+
+`team.themoment.sdk.logging.logger` 패키지에서 SLF4J 로거를 가져올 수 있습니다.
+
+[cols="2,3",options="header"]
 |===
-| 옵션 | 기본값 | 설명
-
-| `sdk.exception.enabled`
-| `true`
-| 예외 핸들러 활성화 여부
-
-| `sdk.exception.use-english-message`
-| `true`
-| `true`: 영어 메시지 / `false`: 한국어 메시지
+|호출 |로거 이름
+|`logger()` |호출한 인스턴스의 클래스명
+|`companionLogger()` |companion object를 선언한 바깥 클래스명
+|`logger("audit")` |`audit`
+|`logger(UserController::class.java)` |``UserController``의 전체 클래스명
 |===
-
-=== Swagger (sdk.swagger)
-
-SDK를 추가하면 SpringDoc 기반의 Swagger UI가 자동으로 구성됩니다. 응답 스키마는 `CommonApiResponse` 래핑 구조를 반영하여 자동으로 표시됩니다.
-
-문서에 선언한 응답 코드에 맞춰 `status`와 `code` 예시를 표시합니다. 예를 들어 201 응답의 예시는 `"201 CREATED"`와 `201`입니다. 이미 `CommonApiResponse<T>`로 선언한 응답은 `T`의 스키마를 유지하며, 본문이 없는 응답에는 래핑 스키마를 추가하지 않습니다. `data`는 선택 필드이며 값이 `null`이면 실제 응답에서 생략됩니다.
-
-`@ApiResponse`의 `content.schemaProperties`로 직접 작성한 응답 스키마는 다시 래핑하지 않습니다. 이 선언에는 공통 필드와 `data`를 포함한 최종 응답 구조를 작성하며, 선언한 상태 코드와 미디어 타입에만 적용됩니다.
-
-`status`의 예시와 enum 목록은 Jackson 3 기본 직렬화에 맞춰 `HttpStatus.toString()` 값을 사용합니다. 직렬화와 역직렬화에는 애플리케이션의 Jackson 설정이 적용됩니다.
-
-자동 예시는 `200`, `201`처럼 구체적인 응답 코드에 적용됩니다. `2XX`, `4XX`, `5XX`, `default`에는 특정 코드를 추정하지 않으므로, 해당 응답의 스키마와 예시는 `@ApiResponse`에서 직접 선언해야 합니다.
-
-기본 HTTP 상태가 200이고 실행 결과에 따라 DTO 또는 `null`을 반환하는 API는 `@ApiResponses`에 `200`과 본문 없는 `204`를 함께 선언해야 합니다. 반환 타입만으로 실행 중의 `null` 여부를 알 수 없으므로, SDK는 미선언 `204` 응답을 자동으로 추가하지 않습니다. 항상 본문이 없는 API는 `@ResponseStatus(HttpStatus.NO_CONTENT)`로 표시할 수 있습니다.
-
-==== 설정 옵션
-
-[cols="2,1,3", options="header"]
-|===
-| 옵션 | 기본값 | 설명
-
-| `sdk.swagger.enabled`
-| `true`
-| Swagger 활성화 여부
-
-| `sdk.swagger.title`
-| `"API Documentation"`
-| API 문서 제목
-
-| `sdk.swagger.description`
-| `"API Documentation"`
-| API 문서 설명
-
-| `sdk.swagger.version`
-| `"v1"`
-| API 버전
-
-| `sdk.swagger.group`
-| `"API"`
-| API 그룹명
-
-| `sdk.swagger.paths-to-match`
-| `["/v1/**"]`
-| 문서화할 경로 패턴 목록
-|===
-
-=== Kotlin Logging 확장 함수
-
-SLF4J 로거를 간편하게 생성할 수 있는 확장 함수를 제공합니다.
-
-[source,kotlin]
-----
-import team.themoment.sdk.logging.logger.logger
-
-// 1. Any.logger() — 인스턴스 메서드로 현재 클래스 로거 반환
-class MyService {
-    fun doSomething() {
-        logger().info("인스턴스 메서드로 로깅")
-    }
-}
-
-// 2. Any.companionLogger() — companion object에서 enclosing class의 로거 반환
-class MyRepository {
-    companion object {
-        private val log = companionLogger() // MyRepository 이름으로 로거 생성
-    }
-}
-
-// 3. logger(name: String) — 이름 기반 로거 생성
-val log = logger("custom-logger")
-
-// 4. logger(clazz: Class<*>) — 클래스 기반 로거 생성
-val log = logger(MyService::class.java)
-----
-
-== 전체 설정 레퍼런스
-
-모든 설정 옵션을 한 곳에서 확인할 수 있습니다. 아래 값은 기본값을 포함한 전체 예시입니다:
-
-[source,yaml]
-----
-sdk:
-  logging:
-    enabled: true
-    not-logging-urls:
-      - "/v3/api-docs/**"
-      - "/swagger-ui/**"
-
-  response:
-    enabled: true
-    not-wrapping-urls:
-      - "/v3/api-docs/**"
-      - "/v3/api-docs"
-      - "/swagger-ui/**"
-
-  swagger:
-    enabled: true
-    title: "API Documentation"
-    description: "API Documentation"
-    version: "v1"
-    group: "API"
-    paths-to-match:
-      - "/v1/**"
-
-  exception:
-    enabled: true
-    use-english-message: true
-----
 
 == 라이선스
 
-해당 프로젝트는 MIT 라이선스에 따라 라이선스가 부여됩니다. 자세한 내용은 LICENSE 파일을 참조하세요.
+link:LICENSE[MIT License]
