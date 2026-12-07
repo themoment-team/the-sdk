@@ -114,6 +114,12 @@ class SampleController {
     @ResponseStatus(HttpStatus.CREATED)
     fun createdWithoutData(): CommonApiResponse<Nothing> = CommonApiResponse.created("생성되었습니다.")
 
+    @GetMapping("/v1/entity-without-data")
+    fun entityWithoutData(): ResponseEntity<CommonApiResponse<Nothing>> = ResponseEntity.ok(CommonApiResponse.success("OK"))
+
+    @GetMapping("/v1/unknown-data")
+    fun unknownData(): CommonApiResponse<*> = CommonApiResponse.success("OK", "sample")
+
     @GetMapping("/v1/error")
     fun error(): SampleBody = throw ExpectedException("커스텀 에러", HttpStatus.BAD_REQUEST)
 

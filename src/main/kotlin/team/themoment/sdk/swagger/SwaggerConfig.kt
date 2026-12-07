@@ -3,16 +3,18 @@ package team.themoment.sdk.swagger
 import io.swagger.v3.core.converter.AnnotatedType
 import io.swagger.v3.core.converter.ModelConverter
 import io.swagger.v3.core.converter.ModelConverters
-import io.swagger.v3.core.converter.ResolvedSchema
 import io.swagger.v3.core.util.Json
+import io.swagger.v3.core.util.ModelCopy
 import io.swagger.v3.oas.annotations.OpenAPIDefinition
 import io.swagger.v3.oas.annotations.info.Info
 import io.swagger.v3.oas.annotations.responses.ApiResponse
+import io.swagger.v3.oas.models.Components
 import io.swagger.v3.oas.models.Operation
 import io.swagger.v3.oas.models.media.IntegerSchema
 import io.swagger.v3.oas.models.media.ObjectSchema
 import io.swagger.v3.oas.models.media.Schema
 import io.swagger.v3.oas.models.media.StringSchema
+import org.springdoc.core.customizers.OpenApiCustomizer
 import org.springdoc.core.customizers.OperationCustomizer
 import org.springdoc.core.models.GroupedOpenApi
 import org.springdoc.core.properties.SpringDocConfigProperties
@@ -38,11 +40,26 @@ import kotlin.reflect.jvm.kotlinFunction
         ),
 )
 @Configuration
-class SwaggerConfig(
-    private val swaggerProperties: SwaggerProperties,
-) {
-    @Autowired(required = false)
-    private var springDocProperties: SpringDocConfigProperties? = null
+class SwaggerConfig {
+    private val swaggerProperties: SwaggerProperties
+    private val springDocProperties: SpringDocConfigProperties?
+
+    @Autowired
+    constructor(swaggerProperties: SwaggerProperties, springDocProperties: SpringDocConfigProperties?) {
+        this.swaggerProperties = swaggerProperties
+        this.springDocProperties = springDocProperties
+    }
+
+    constructor(swaggerProperties: SwaggerProperties) : this(swaggerProperties, null)
+
+    private val rawEnvelopeRef by lazy {
+        springDocProperties?.let {
+            ModelConverters
+                .getInstance(it.isOpenapi31)
+                .resolveAsResolvedSchema(AnnotatedType(CommonApiResponse::class.java).resolveAsRef(true))
+                .schema.`$ref`
+        }
+    }
 
     @Bean
     fun operationCustomizer(): OperationCustomizer =
@@ -73,6 +90,7 @@ class SwaggerConfig(
             .group(swaggerProperties.group)
             .pathsToMatch(*swaggerProperties.pathsToMatch.toTypedArray())
             .addOperationCustomizer(operationCustomizer)
+            .addOpenApiCustomizer(emptyEnvelopeCustomizer())
             .build()
 
     @Bean
@@ -112,12 +130,6 @@ class SwaggerConfig(
         returnsEmptyEnvelope: Boolean,
         declaredResponses: Map<String, ApiResponse>,
     ) {
-        val commonResponse =
-            ModelConverters
-                .getInstance(springDocProperties?.isOpenapi31 ?: true)
-                .resolveAsResolvedSchema(AnnotatedType(CommonApiResponse::class.java).resolveAsRef(true))
-        val commonResponseRef = commonResponse.schema.`$ref`
-        val emptyEnvelope = if (returnsEmptyEnvelope) commonResponse.withoutDataIfPresent() else null
         operation.responses?.forEach { (responseCode, response) ->
             val status = responseCode.toIntOrNull()?.let(HttpStatus::resolve) ?: return@forEach
             if (status in setOf(HttpStatus.NO_CONTENT, HttpStatus.RESET_CONTENT, HttpStatus.NOT_MODIFIED)) {
@@ -126,36 +138,71 @@ class SwaggerConfig(
             }
             val declaredContent = declaredResponses[responseCode]?.content.orEmpty()
             response.content?.forEach media@{ (contentType, mediaType) ->
-                val explicitlyDefined =
-                    declaredContent.any {
-                        it.schemaProperties.isNotEmpty() && (it.mediaType.isEmpty() || it.mediaType == contentType)
-                    }
-                if (explicitlyDefined) return@media
+                val declarations = declaredContent.filter { it.mediaType.isEmpty() || it.mediaType == contentType }
+                if (declarations.any { it.schemaProperties.isNotEmpty() }) return@media
                 val originalSchema = mediaType.schema ?: return@media
                 if (originalSchema is WrappedResponseSchema) return@media
-                val usesCommonResponse = originalSchema.`$ref` != null && originalSchema.`$ref` == commonResponseRef
-                val alreadyWrapped = returnsEnvelope || usesCommonResponse
+                val alreadyWrapped = returnsEnvelope || (originalSchema.`$ref` != null && originalSchema.`$ref` == rawEnvelopeRef)
                 if (!status.is2xxSuccessful && !alreadyWrapped) return@media
-                val base = if (usesCommonResponse && emptyEnvelope != null) emptyEnvelope else originalSchema
-                mediaType.schema = wrapSchema(base, status, alreadyWrapped)
+                val hasExplicitSchema =
+                    declarations.any {
+                        val implementation = it.schema.implementation
+                        (implementation != Void::class && implementation != CommonApiResponse::class) || it.schema.ref.isNotEmpty()
+                    }
+                val wrapper =
+                    if (returnsEmptyEnvelope && !hasExplicitSchema) {
+                        EmptyEnvelopeResponseSchema()
+                    } else {
+                        WrappedResponseSchema()
+                    }
+                mediaType.schema = wrapper.wrapSchema(originalSchema, status, alreadyWrapped)
             }
         }
     }
 
-    private fun ResolvedSchema.withoutDataIfPresent(): Schema<*>? {
-        val name = schema.`$ref`?.substringAfterLast('/') ?: return null
-        val fields = referencedSchemas[name]?.properties ?: return null
-        if ("data" !in fields) return null
-        // Keep the shared component for other responses whose payload type is unknown.
-        return ObjectSchema().apply { properties = fields - "data" }
+    // At this point springdoc has assembled the document, including schemas from application converters.
+    @Bean
+    fun emptyEnvelopeCustomizer(): OpenApiCustomizer =
+        OpenApiCustomizer { document ->
+            val components = document.components ?: return@OpenApiCustomizer
+            document.paths
+                ?.values
+                .orEmpty()
+                .asSequence()
+                .flatMap { it.readOperations() }
+                .flatMap { it.responses?.values.orEmpty() }
+                .flatMap { it.content?.values.orEmpty() }
+                .mapNotNull { it.schema as? EmptyEnvelopeResponseSchema }
+                .forEach { wrapper ->
+                    val base = wrapper.allOf.first()
+                    wrapper.allOf[0] = components.withoutData(base)
+                }
+        }
+
+    private fun Components.withoutData(base: Schema<*>): Schema<*> {
+        val ref = base.`$ref`
+        val refPrefix = "#/components/schemas/"
+        if (ref != null && !ref.startsWith(refPrefix)) return base
+        val source = if (ref == null) base else schemas?.get(ref.removePrefix(refPrefix)) ?: return base
+        if (source.properties?.containsKey("data") != true) return base
+
+        val empty = ModelCopy.deepCopy(source)
+        empty.properties.remove("data")
+        empty.required = empty.required?.filterNot { it == "data" }?.takeIf { it.isNotEmpty() }
+        val stem = (ref?.removePrefix(refPrefix) ?: CommonApiResponse::class.java.simpleName) + "WithoutData"
+        var name = stem
+        var suffix = 2
+        while (schemas?.get(name)?.let { it != empty } == true) name = stem + suffix++
+        if (schemas?.containsKey(name) != true) addSchemas(name, empty)
+        return (if (ref == null) Schema<Any>() else ModelCopy.deepCopy(base)).apply { `$ref` = refPrefix + name }
     }
 
-    private fun wrapSchema(
+    private fun WrappedResponseSchema.wrapSchema(
         originalSchema: Schema<*>,
         status: HttpStatus,
         alreadyWrapped: Boolean,
     ): Schema<*> =
-        WrappedResponseSchema().apply {
+        apply {
             required = listOf("status", "code", "message")
             addProperty(
                 "status",
@@ -189,5 +236,7 @@ class SwaggerConfig(
         return true
     }
 
-    private class WrappedResponseSchema : ObjectSchema()
+    private open class WrappedResponseSchema : ObjectSchema()
+
+    private class EmptyEnvelopeResponseSchema : WrappedResponseSchema()
 }
