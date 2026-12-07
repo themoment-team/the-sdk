@@ -55,6 +55,7 @@ dependencies {
     api("org.springdoc:springdoc-openapi-starter-webmvc-ui:$springdocVersion")
 
     // Testing
+    testImplementation("io.kotest:kotest-runner-junit5:6.2.7")
     testImplementation("org.springframework.boot:spring-boot-starter-web")
     testImplementation("org.springframework.boot:spring-boot-starter-webmvc-test")
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")

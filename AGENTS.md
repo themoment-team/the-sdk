@@ -37,6 +37,12 @@ A modular Spring Boot SDK library (not an application) distributed via Maven Cen
 ./gradlew publishToMavenLocal
 ```
 
+## Testing
+
+Write unit tests for SDK behavior with Kotest `DescribeSpec`. Use `describe` for the behavior, `context` for the condition, and `it` for the observable result. Keep fixtures local to each scenario.
+
+Use Spring integration tests for behavior that depends on MVC, the servlet container, auto-configuration, or the generated OpenAPI document.
+
 ## Architecture
 
 ### Auto-Configuration Entry Point
