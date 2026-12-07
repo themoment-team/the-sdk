@@ -231,8 +231,10 @@ class SdkIntegrationTest {
         val document = JsonMapper.builder().build().readTree(json)
         val schema = document["paths"]["/v1/created-without-data"]["get"]["responses"]["201"]["content"]["*/*"]["schema"]
         assertNotNull(schema)
-        val ref = schema["allOf"][0]["\$ref"].asString().substringAfterLast('/')
-        assertFalse(document["components"]["schemas"][ref]["properties"].has("data"))
+        val base = schema["allOf"][0]
+        val envelope = base["\$ref"]?.asString()?.let { document.at(it.removePrefix("#")) } ?: base
+        assertTrue(envelope["properties"].has("message"))
+        assertFalse(envelope["properties"].has("data"))
     }
 
     @Test

@@ -27,6 +27,7 @@ import team.themoment.sdk.config.SwaggerProperties
 import team.themoment.sdk.response.CommonApiResponse
 import tools.jackson.databind.JsonNode
 import tools.jackson.databind.json.JsonMapper
+import java.lang.reflect.Type
 import io.swagger.v3.oas.annotations.media.Content as DocumentedContent
 import io.swagger.v3.oas.annotations.responses.ApiResponse as DocumentedResponse
 
@@ -224,12 +225,27 @@ class SwaggerConfigTest {
         assertFalse(envelope.required.orEmpty().contains("data"))
     }
 
-    private fun convertEnvelope(data: Schema<*>): Schema<*> {
+    @Test
+    fun `converter recognizes a generic envelope resolved by Jackson 3`() {
+        val type = mapper.typeFactory.constructParametricType(CommonApiResponse::class.java, String::class.java)
+        val data = StringSchema()
+
+        val envelope = convertEnvelope(data, type)
+
+        assertSame(data, envelope.properties["data"])
+        assertFalse(envelope.required.contains("data"))
+        assertEquals(HttpStatus.entries.map { it.toString() }, envelope.properties.getValue("status").enum)
+    }
+
+    private fun convertEnvelope(
+        data: Schema<*>,
+        type: Type = CommonApiResponse::class.java,
+    ): Schema<*> {
         val envelope = ObjectSchema().addProperty("status", StringSchema()).addProperty("data", data)
         envelope.required = listOf("status", "data")
         val converter = SwaggerConfig(SwaggerProperties()).commonApiResponseModelConverter()
         val delegate = ModelConverter { _, _, _ -> envelope }
-        return ModelConverterContextImpl(listOf(converter, delegate)).resolve(AnnotatedType(CommonApiResponse::class.java))
+        return ModelConverterContextImpl(listOf(converter, delegate)).resolve(AnnotatedType(type))
     }
 
     private fun operation(

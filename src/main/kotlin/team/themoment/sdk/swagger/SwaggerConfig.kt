@@ -3,6 +3,7 @@ package team.themoment.sdk.swagger
 import io.swagger.v3.core.converter.AnnotatedType
 import io.swagger.v3.core.converter.ModelConverter
 import io.swagger.v3.core.converter.ModelConverters
+import io.swagger.v3.core.converter.ResolvedSchema
 import io.swagger.v3.core.util.Json
 import io.swagger.v3.oas.annotations.OpenAPIDefinition
 import io.swagger.v3.oas.annotations.info.Info
@@ -14,14 +15,19 @@ import io.swagger.v3.oas.models.media.Schema
 import io.swagger.v3.oas.models.media.StringSchema
 import org.springdoc.core.customizers.OperationCustomizer
 import org.springdoc.core.models.GroupedOpenApi
+import org.springdoc.core.properties.SpringDocConfigProperties
+import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
+import org.springframework.core.KotlinDetector
 import org.springframework.core.ResolvableType
 import org.springframework.core.annotation.AnnotatedElementUtils
 import org.springframework.http.HttpEntity
 import org.springframework.http.HttpStatus
+import org.springframework.web.method.HandlerMethod
 import team.themoment.sdk.config.SwaggerProperties
 import team.themoment.sdk.response.CommonApiResponse
+import kotlin.reflect.jvm.kotlinFunction
 
 @OpenAPIDefinition(
     info =
@@ -35,6 +41,9 @@ import team.themoment.sdk.response.CommonApiResponse
 class SwaggerConfig(
     private val swaggerProperties: SwaggerProperties,
 ) {
+    @Autowired(required = false)
+    private var springDocProperties: SpringDocConfigProperties? = null
+
     @Bean
     fun operationCustomizer(): OperationCustomizer =
         OperationCustomizer { operation, handlerMethod ->
@@ -51,7 +60,8 @@ class SwaggerConfig(
                     AnnotatedElementUtils.findMergedRepeatableAnnotations(handlerMethod.beanType, ApiResponse::class.java) +
                         AnnotatedElementUtils.findMergedRepeatableAnnotations(handlerMethod.method, ApiResponse::class.java)
                 ).associateBy { it.responseCode }
-            addResponseBodyWrapperSchemaExample(operation, returnsEnvelope, declaredResponses)
+            val returnsEmptyEnvelope = returnsEnvelope && handlerMethod.hasNothingPayload()
+            addResponseBodyWrapperSchemaExample(operation, returnsEnvelope, returnsEmptyEnvelope, declaredResponses)
 
             operation
         }
@@ -86,16 +96,28 @@ class SwaggerConfig(
             schema
         }
 
+    private fun HandlerMethod.hasNothingPayload(): Boolean {
+        // Kotlin erases CommonApiResponse<Nothing> to the raw class in the JVM signature.
+        if (!KotlinDetector.isKotlinType(method.declaringClass)) return false
+        val declared = method.kotlinFunction?.returnType ?: return false
+        val envelope = if (declared.classifier == CommonApiResponse::class) declared else declared.arguments.firstOrNull()?.type
+        if (envelope?.classifier != CommonApiResponse::class) return false
+        val payload = envelope.arguments.singleOrNull()?.type
+        return payload?.classifier == Nothing::class
+    }
+
     private fun addResponseBodyWrapperSchemaExample(
         operation: Operation,
         returnsEnvelope: Boolean,
+        returnsEmptyEnvelope: Boolean,
         declaredResponses: Map<String, ApiResponse>,
     ) {
-        val commonResponseRef =
+        val commonResponse =
             ModelConverters
-                .getInstance()
+                .getInstance(springDocProperties?.isOpenapi31 ?: true)
                 .resolveAsResolvedSchema(AnnotatedType(CommonApiResponse::class.java).resolveAsRef(true))
-                .schema.`$ref`
+        val commonResponseRef = commonResponse.schema.`$ref`
+        val emptyEnvelope = if (returnsEmptyEnvelope) commonResponse.withoutDataIfPresent() else null
         operation.responses?.forEach { (responseCode, response) ->
             val status = responseCode.toIntOrNull()?.let(HttpStatus::resolve) ?: return@forEach
             if (status in setOf(HttpStatus.NO_CONTENT, HttpStatus.RESET_CONTENT, HttpStatus.NOT_MODIFIED)) {
@@ -111,11 +133,21 @@ class SwaggerConfig(
                 if (explicitlyDefined) return@media
                 val originalSchema = mediaType.schema ?: return@media
                 if (originalSchema is WrappedResponseSchema) return@media
-                val alreadyWrapped = returnsEnvelope || originalSchema.`$ref` != null && originalSchema.`$ref` == commonResponseRef
+                val usesCommonResponse = originalSchema.`$ref` != null && originalSchema.`$ref` == commonResponseRef
+                val alreadyWrapped = returnsEnvelope || usesCommonResponse
                 if (!status.is2xxSuccessful && !alreadyWrapped) return@media
-                mediaType.schema = wrapSchema(originalSchema, status, alreadyWrapped)
+                val base = if (usesCommonResponse && emptyEnvelope != null) emptyEnvelope else originalSchema
+                mediaType.schema = wrapSchema(base, status, alreadyWrapped)
             }
         }
+    }
+
+    private fun ResolvedSchema.withoutDataIfPresent(): Schema<*>? {
+        val name = schema.`$ref`?.substringAfterLast('/') ?: return null
+        val fields = referencedSchemas[name]?.properties ?: return null
+        if ("data" !in fields) return null
+        // Keep the shared component for other responses whose payload type is unknown.
+        return ObjectSchema().apply { properties = fields - "data" }
     }
 
     private fun wrapSchema(
