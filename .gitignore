@@ -6,7 +6,7 @@ build/
 .kotlin
 
 ### IntelliJ IDEA ###
-/.idea/*
+**/.idea/*
 !/.idea/icon.svg
 *.iws
 *.iml
