@@ -29,7 +29,6 @@ overrides:
   claude/skills/database-schema: false
   claude/skills/migration-guide: false
   claude/skills/docker: false
-  claude/skills/java-spring-arch: false
   codex/agents/frontend-convention-validator: false
   codex/skills/nextjs-fsd-architecture: false
   codex/skills/react-conventions: false
@@ -38,4 +37,7 @@ overrides:
   codex/skills/database-schema: false
   codex/skills/migration-guide: false
   codex/skills/docker: false
+
+  # Kotlin SDK에는 Kotlin Spring 지침을 사용하고 Java 애플리케이션용 계층 설계 지침은 제외한다.
+  claude/skills/java-spring-arch: false
   codex/skills/java-spring-arch: false
