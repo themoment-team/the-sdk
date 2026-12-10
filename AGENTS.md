@@ -41,7 +41,7 @@ A modular Spring Boot SDK library (not an application) distributed via Maven Cen
 
 Write unit tests for SDK behavior with Kotest `DescribeSpec`. Use `describe` for the behavior, `context` for the condition, and `it` for the observable result. Keep fixtures local to each scenario.
 
-Use Spring integration tests for behavior that depends on MVC, the servlet container, auto-configuration, or the generated OpenAPI document.
+Test MVC advice and OpenAPI customizers directly with mock requests or schema objects when the behavior can be observed in isolation. Use Spring integration tests to verify MVC dispatch, servlet container behavior, auto-configuration, or the OpenAPI document served by springdoc.
 
 ## Architecture
 

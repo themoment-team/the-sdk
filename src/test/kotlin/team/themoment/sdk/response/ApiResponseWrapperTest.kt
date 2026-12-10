@@ -64,6 +64,27 @@ class ApiResponseWrapperTest :
                 }
             }
 
+            context("본문을 허용하지 않는 상태에 컨트롤러가 데이터를 반환하면") {
+                for (status in listOf(204, 205, 304)) {
+                    it("${status}를 유지하고 본문을 비운다") {
+                        val response = MockHttpServletResponse().apply { this.status = status }
+
+                        write(listOf("민수"), response) shouldBe null
+                        response.status shouldBe status
+                    }
+                }
+            }
+
+            context("컨트롤러가 비표준 HTTP 상태를 지정하면") {
+                it("299를 유지하고 원본 본문을 그대로 전달한다") {
+                    val response = MockHttpServletResponse().apply { status = 299 }
+                    val users = listOf("민수")
+
+                    write(users, response) shouldBeSameInstanceAs users
+                    response.status shouldBe 299
+                }
+            }
+
             context("컨트롤러가 공통 응답을 직접 반환하면") {
                 it("같은 객체를 전달하고 HTTP 상태를 객체의 상태와 맞춘다") {
                     val response = MockHttpServletResponse()
@@ -82,6 +103,20 @@ class ApiResponseWrapperTest :
 
                     response.status shouldBe 404
                     body shouldBe CommonApiResponse.error("Not Found", HttpStatus.NOT_FOUND)
+                }
+            }
+
+            context("응답 맵의 status가 오류 범위 밖이거나 문자열이면") {
+                for (mapStatus in listOf(399, 600, "404")) {
+                    it("status 값 $mapStatus 때문에 HTTP 상태를 바꾸지 않고 맵을 data에 담는다") {
+                        val response = MockHttpServletResponse().apply { status = 201 }
+                        val payload = mapOf("status" to mapStatus)
+
+                        val body = write(payload, response)
+
+                        body shouldBe CommonApiResponse(HttpStatus.CREATED, 201, "Created", payload)
+                        response.status shouldBe 201
+                    }
                 }
             }
         }

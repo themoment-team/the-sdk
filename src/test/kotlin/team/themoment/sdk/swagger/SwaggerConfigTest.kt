@@ -1,6 +1,12 @@
 package team.themoment.sdk.swagger
 
 import io.kotest.core.spec.style.DescribeSpec
+import io.kotest.matchers.collections.shouldContain
+import io.kotest.matchers.collections.shouldNotContain
+import io.kotest.matchers.maps.shouldContainKey
+import io.kotest.matchers.maps.shouldNotContainKey
+import io.kotest.matchers.shouldBe
+import io.kotest.matchers.types.shouldBeSameInstanceAs
 import io.swagger.v3.core.converter.AnnotatedType
 import io.swagger.v3.core.converter.ModelConverter
 import io.swagger.v3.core.converter.ModelConverterContextImpl
@@ -16,11 +22,6 @@ import io.swagger.v3.oas.models.media.Schema
 import io.swagger.v3.oas.models.media.StringSchema
 import io.swagger.v3.oas.models.responses.ApiResponse
 import io.swagger.v3.oas.models.responses.ApiResponses
-import org.junit.jupiter.api.Assertions.assertEquals
-import org.junit.jupiter.api.Assertions.assertFalse
-import org.junit.jupiter.api.Assertions.assertNull
-import org.junit.jupiter.api.Assertions.assertSame
-import org.junit.jupiter.api.Assertions.assertTrue
 import org.springframework.http.HttpStatus
 import org.springframework.http.ResponseEntity
 import org.springframework.web.method.HandlerMethod
@@ -32,11 +33,18 @@ import java.lang.reflect.Type
 import io.swagger.v3.oas.annotations.media.Content as DocumentedContent
 import io.swagger.v3.oas.annotations.responses.ApiResponse as DocumentedResponse
 
-class SwaggerConfigTest : DescribeSpec() {
-    private val customizer = SwaggerConfig(SwaggerProperties()).operationCustomizer()
-    private val mapper = JsonMapper.builder().build()
+class SwaggerConfigTest :
+    DescribeSpec({
+        val customizer = SwaggerConfig(SwaggerProperties()).operationCustomizer()
+        val mapper = JsonMapper.builder().build()
 
-    init {
+        fun customize(
+            operation: Operation,
+            method: String = "plain",
+        ) {
+            customizer.customize(operation, HandlerMethod(SchemaTestController(), SchemaTestController::class.java.getMethod(method)))
+        }
+
         describe("OpenAPI 공통 응답 스키마") {
             context("컨트롤러가 일반 객체나 컬렉션을 반환하면") {
                 for (status in listOf(HttpStatus.OK, HttpStatus.CREATED, HttpStatus.ACCEPTED)) {
@@ -48,12 +56,12 @@ class SwaggerConfigTest : DescribeSpec() {
 
                         val schema = schema(operation, status.value().toString())
                         val json = mapper.valueToTree<JsonNode>(CommonApiResponse(status, status.value(), status.reasonPhrase, "sample"))
-                        assertEquals(json["status"].asString(), schema.properties["status"]?.example)
-                        assertEquals(json["code"].asInt(), schema.properties["code"]?.example)
-                        assertEquals(json["message"].asString(), schema.properties["message"]?.example)
-                        assertSame(payload, schema.properties["data"])
-                        assertEquals("object", schema.type)
-                        assertFalse(schema.required.orEmpty().contains("data"))
+                        schema.properties["status"]?.example shouldBe json["status"].asString()
+                        schema.properties["code"]?.example shouldBe json["code"].asInt()
+                        schema.properties["message"]?.example shouldBe json["message"].asString()
+                        schema.properties["data"] shouldBeSameInstanceAs payload
+                        schema.type shouldBe "object"
+                        schema.required.orEmpty() shouldNotContain "data"
                     }
                 }
 
@@ -63,7 +71,7 @@ class SwaggerConfigTest : DescribeSpec() {
 
                     customize(operation, "collection")
 
-                    assertSame(array, schema(operation, "200").properties["data"])
+                    schema(operation, "200").properties["data"] shouldBeSameInstanceAs array
                 }
 
                 it("공통 응답과 필드가 같은 DTO도 data에 담는다") {
@@ -77,7 +85,7 @@ class SwaggerConfigTest : DescribeSpec() {
 
                     customize(operation)
 
-                    assertSame(original, schema(operation, "200").properties["data"])
+                    schema(operation, "200").properties["data"] shouldBeSameInstanceAs original
                 }
 
                 it("공통 응답과 이름이 비슷한 DTO도 data에 담는다") {
@@ -86,7 +94,7 @@ class SwaggerConfigTest : DescribeSpec() {
 
                     customize(operation)
 
-                    assertSame(original, schema(operation, "200").properties["data"])
+                    schema(operation, "200").properties["data"] shouldBeSameInstanceAs original
                 }
             }
 
@@ -99,10 +107,10 @@ class SwaggerConfigTest : DescribeSpec() {
                         customize(operation, "wrapped")
 
                         val schema = schema(operation, status.value().toString())
-                        assertTrue(containsSchema(schema, original))
-                        assertNull(schema.properties?.get("data"))
-                        assertEquals(status.toString(), schema.properties["status"]?.example)
-                        assertEquals(status.value(), schema.properties["code"]?.example)
+                        containsSchema(schema, original) shouldBe true
+                        schema.properties?.get("data") shouldBe null
+                        schema.properties["status"]?.example shouldBe status.toString()
+                        schema.properties["code"]?.example shouldBe status.value()
                     }
                 }
 
@@ -113,8 +121,8 @@ class SwaggerConfigTest : DescribeSpec() {
                     customize(operation, "entity")
 
                     val schema = schema(operation, "202")
-                    assertTrue(containsSchema(schema, original))
-                    assertNull(schema.properties?.get("data"))
+                    containsSchema(schema, original) shouldBe true
+                    schema.properties?.get("data") shouldBe null
                 }
 
                 it("인라인 스키마의 데이터와 메시지를 유지한다") {
@@ -131,12 +139,12 @@ class SwaggerConfigTest : DescribeSpec() {
                     customize(operation, "wrapped")
 
                     val schema = schema(operation, "201")
-                    assertTrue(containsSchema(schema, original))
-                    assertNull(schema.properties?.get("data"))
-                    assertEquals(201, schema.properties["code"]?.example)
-                    assertSame(payload, original.properties["data"])
-                    assertEquals(200, original.properties["code"]?.example)
-                    assertEquals("생성되었습니다.", original.properties["message"]?.example)
+                    containsSchema(schema, original) shouldBe true
+                    schema.properties?.get("data") shouldBe null
+                    schema.properties["code"]?.example shouldBe 201
+                    original.properties["data"] shouldBeSameInstanceAs payload
+                    original.properties["code"]?.example shouldBe 200
+                    original.properties["message"]?.example shouldBe "생성되었습니다."
                 }
 
                 for (method in listOf("empty", "emptyEntity")) {
@@ -163,15 +171,15 @@ class SwaggerConfigTest : DescribeSpec() {
 
                             val emptyRef = schema(operation, "201").allOf.single().`$ref`
                             val empty = components.schemas.getValue(emptyRef.removePrefix("#/components/schemas/"))
-                            assertEquals(source.description, empty.description)
-                            assertEquals(source.deprecated, empty.deprecated)
-                            assertEquals(source.extensions, empty.extensions)
-                            assertEquals("saved", empty.properties.getValue("message").example)
-                            assertEquals(listOf("message"), empty.required)
-                            assertFalse(empty.properties.containsKey("data"))
-                            assertTrue(source.properties.containsKey("data"))
-                            assertTrue(source.required.contains("data"))
-                            assertSame(occupied, components.schemas[stem])
+                            empty.description shouldBe source.description
+                            empty.deprecated shouldBe source.deprecated
+                            empty.extensions shouldBe source.extensions
+                            empty.properties.getValue("message").example shouldBe "saved"
+                            empty.required shouldBe listOf("message")
+                            empty.properties shouldNotContainKey "data"
+                            source.properties shouldContainKey "data"
+                            source.required shouldContain "data"
+                            components.schemas[stem] shouldBeSameInstanceAs occupied
                         }
                     }
                 }
@@ -186,14 +194,14 @@ class SwaggerConfigTest : DescribeSpec() {
 
                         customize(operation)
 
-                        assertSame(once, schema(operation, "200"))
+                        schema(operation, "200") shouldBeSameInstanceAs once
                     }
                 }
 
                 it("본문이나 스키마가 없는 응답에 스키마를 추가하지 않는다") {
                     val operation = Operation().responses(ApiResponses().addApiResponse("204", ApiResponse().description("No Content")))
                     customize(operation)
-                    assertNull(operation.responses["204"]?.content)
+                    operation.responses["204"]?.content shouldBe null
 
                     val noSchema =
                         Operation().responses(
@@ -203,12 +211,7 @@ class SwaggerConfigTest : DescribeSpec() {
                             ),
                         )
                     customize(noSchema)
-                    assertNull(
-                        noSchema.responses["200"]
-                            ?.content
-                            ?.get("application/json")
-                            ?.schema,
-                    )
+                    noSchema.responses["200"]!!.content["application/json"]!!.schema shouldBe null
 
                     customize(Operation())
                 }
@@ -218,7 +221,7 @@ class SwaggerConfigTest : DescribeSpec() {
                         val original = Schema<Any>().type("object")
                         val operation = operation(code, original)
                         customize(operation)
-                        assertSame(original, schema(operation, code))
+                        schema(operation, code) shouldBeSameInstanceAs original
                     }
                 }
 
@@ -232,14 +235,9 @@ class SwaggerConfigTest : DescribeSpec() {
 
                     customize(operation, "documented")
 
-                    assertSame(explicit, schema(operation, "200"))
-                    assertSame(inferred, schema(operation, "201").properties["data"])
-                    assertSame(
-                        xml,
-                        operation.responses["200"]!!
-                            .content["application/xml"]!!
-                            .schema.properties["data"],
-                    )
+                    schema(operation, "200") shouldBeSameInstanceAs explicit
+                    schema(operation, "201").properties["data"] shouldBeSameInstanceAs inferred
+                    schema(operation, "200", "application/xml").properties["data"] shouldBeSameInstanceAs xml
                 }
             }
 
@@ -254,8 +252,8 @@ class SwaggerConfigTest : DescribeSpec() {
                         )
                     for (data in nullSchemas) {
                         val envelope = convertEnvelope(data)
-                        assertFalse(envelope.properties.containsKey("data"))
-                        assertFalse(envelope.required.orEmpty().contains("data"))
+                        envelope.properties shouldNotContainKey "data"
+                        envelope.required.orEmpty() shouldNotContain "data"
                     }
                 }
 
@@ -265,10 +263,10 @@ class SwaggerConfigTest : DescribeSpec() {
 
                     val envelope = convertEnvelope(data)
 
-                    assertSame(data, envelope.properties["data"])
-                    assertEquals(listOf(value), data.anyOf)
-                    assertNull(value.nullable)
-                    assertFalse(envelope.required.orEmpty().contains("data"))
+                    envelope.properties["data"] shouldBeSameInstanceAs data
+                    data.anyOf shouldBe listOf(value)
+                    value.nullable shouldBe null
+                    envelope.required.orEmpty() shouldNotContain "data"
                 }
 
                 it("Jackson 3 제네릭 타입에서도 상태 목록과 선택적 data를 유지한다") {
@@ -277,72 +275,65 @@ class SwaggerConfigTest : DescribeSpec() {
 
                     val envelope = convertEnvelope(data, type)
 
-                    assertSame(data, envelope.properties["data"])
-                    assertFalse(envelope.required.contains("data"))
-                    assertEquals(HttpStatus.entries.map { it.toString() }, envelope.properties.getValue("status").enum)
+                    envelope.properties["data"] shouldBeSameInstanceAs data
+                    envelope.required shouldNotContain "data"
+                    envelope.properties.getValue("status").enum shouldBe HttpStatus.entries.map { it.toString() }
                 }
             }
         }
-    }
+    })
 
-    private fun convertEnvelope(
-        data: Schema<*>,
-        type: Type = CommonApiResponse::class.java,
-    ): Schema<*> {
-        val envelope = ObjectSchema().addProperty("status", StringSchema()).addProperty("data", data)
-        envelope.required = listOf("status", "data")
-        val converter = SwaggerConfig(SwaggerProperties()).commonApiResponseModelConverter()
-        val delegate = ModelConverter { _, _, _ -> envelope }
-        return ModelConverterContextImpl(listOf(converter, delegate)).resolve(AnnotatedType(type))
-    }
+private fun convertEnvelope(
+    data: Schema<*>,
+    type: Type = CommonApiResponse::class.java,
+): Schema<*> {
+    val envelope = ObjectSchema().addProperty("status", StringSchema()).addProperty("data", data)
+    envelope.required = listOf("status", "data")
+    val converter = SwaggerConfig(SwaggerProperties()).commonApiResponseModelConverter()
+    val delegate = ModelConverter { _, _, _ -> envelope }
+    return ModelConverterContextImpl(listOf(converter, delegate)).resolve(AnnotatedType(type))
+}
 
-    private fun operation(
-        code: String,
-        schema: Schema<*>,
-    ): Operation =
-        Operation().responses(
-            ApiResponses().addApiResponse(
-                code,
-                ApiResponse().content(Content().addMediaType("application/json", MediaType().schema(schema))),
-            ),
-        )
+private fun operation(
+    code: String,
+    schema: Schema<*>,
+): Operation =
+    Operation().responses(
+        ApiResponses().addApiResponse(
+            code,
+            ApiResponse().content(Content().addMediaType("application/json", MediaType().schema(schema))),
+        ),
+    )
 
-    private fun schema(
-        operation: Operation,
-        code: String,
-    ): Schema<*> = operation.responses[code]!!.content["application/json"]!!.schema
+private fun schema(
+    operation: Operation,
+    code: String,
+    mediaType: String = "application/json",
+): Schema<*> = operation.responses[code]!!.content[mediaType]!!.schema
 
-    private fun customize(
-        operation: Operation,
-        method: String = "plain",
-    ) {
-        customizer.customize(operation, HandlerMethod(Controller(), Controller::class.java.getMethod(method)))
-    }
+private fun containsSchema(
+    schema: Schema<*>,
+    expected: Schema<*>,
+): Boolean = schema === expected || schema.allOf.orEmpty().any { containsSchema(it, expected) }
 
-    private fun containsSchema(
-        schema: Schema<*>,
-        expected: Schema<*>,
-    ): Boolean = schema === expected || schema.allOf.orEmpty().any { containsSchema(it, expected) }
+private class SchemaTestController {
+    fun plain(): String = "sample"
 
-    class Controller {
-        fun plain(): String = "sample"
+    @DocumentedResponse(
+        responseCode = "200",
+        content = [
+            DocumentedContent(mediaType = "application/json", schemaProperties = [SchemaProperty(name = "data")]),
+        ],
+    )
+    fun documented(): String = "sample"
 
-        @DocumentedResponse(
-            responseCode = "200",
-            content = [
-                DocumentedContent(mediaType = "application/json", schemaProperties = [SchemaProperty(name = "data")]),
-            ],
-        )
-        fun documented(): String = "sample"
+    fun wrapped(): CommonApiResponse<String> = CommonApiResponse.success("OK", "sample")
 
-        fun wrapped(): CommonApiResponse<String> = CommonApiResponse.success("OK", "sample")
+    fun entity(): ResponseEntity<CommonApiResponse<String>> = ResponseEntity.ok(wrapped())
 
-        fun entity(): ResponseEntity<CommonApiResponse<String>> = ResponseEntity.ok(wrapped())
+    fun empty(): CommonApiResponse<Nothing> = CommonApiResponse.success("OK")
 
-        fun empty(): CommonApiResponse<Nothing> = CommonApiResponse.success("OK")
+    fun emptyEntity(): ResponseEntity<CommonApiResponse<Nothing>> = ResponseEntity.ok(empty())
 
-        fun emptyEntity(): ResponseEntity<CommonApiResponse<Nothing>> = ResponseEntity.ok(empty())
-
-        fun collection(): ResponseEntity<List<CommonApiResponse<Nothing>>> = ResponseEntity.ok(listOf(empty()))
-    }
+    fun collection(): ResponseEntity<List<CommonApiResponse<Nothing>>> = ResponseEntity.ok(listOf(empty()))
 }
