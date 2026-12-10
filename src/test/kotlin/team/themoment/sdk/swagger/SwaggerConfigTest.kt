@@ -1,5 +1,12 @@
 package team.themoment.sdk.swagger
 
+import io.kotest.core.spec.style.DescribeSpec
+import io.kotest.matchers.collections.shouldContain
+import io.kotest.matchers.collections.shouldNotContain
+import io.kotest.matchers.maps.shouldContainKey
+import io.kotest.matchers.maps.shouldNotContainKey
+import io.kotest.matchers.shouldBe
+import io.kotest.matchers.types.shouldBeSameInstanceAs
 import io.swagger.v3.core.converter.AnnotatedType
 import io.swagger.v3.core.converter.ModelConverter
 import io.swagger.v3.core.converter.ModelConverterContextImpl
@@ -15,15 +22,6 @@ import io.swagger.v3.oas.models.media.Schema
 import io.swagger.v3.oas.models.media.StringSchema
 import io.swagger.v3.oas.models.responses.ApiResponse
 import io.swagger.v3.oas.models.responses.ApiResponses
-import org.junit.jupiter.api.Assertions.assertEquals
-import org.junit.jupiter.api.Assertions.assertFalse
-import org.junit.jupiter.api.Assertions.assertNull
-import org.junit.jupiter.api.Assertions.assertSame
-import org.junit.jupiter.api.Assertions.assertTrue
-import org.junit.jupiter.api.Test
-import org.junit.jupiter.params.ParameterizedTest
-import org.junit.jupiter.params.provider.EnumSource
-import org.junit.jupiter.params.provider.ValueSource
 import org.springframework.http.HttpStatus
 import org.springframework.http.ResponseEntity
 import org.springframework.web.method.HandlerMethod
@@ -35,317 +33,307 @@ import java.lang.reflect.Type
 import io.swagger.v3.oas.annotations.media.Content as DocumentedContent
 import io.swagger.v3.oas.annotations.responses.ApiResponse as DocumentedResponse
 
-class SwaggerConfigTest {
-    private val customizer = SwaggerConfig(SwaggerProperties()).operationCustomizer()
-    private val mapper = JsonMapper.builder().build()
+class SwaggerConfigTest :
+    DescribeSpec({
+        val customizer = SwaggerConfig(SwaggerProperties()).operationCustomizer()
+        val mapper = JsonMapper.builder().build()
 
-    @ParameterizedTest
-    @EnumSource(HttpStatus::class, names = ["OK", "CREATED", "ACCEPTED"])
-    fun `declared success examples match CommonApiResponse serialization`(status: HttpStatus) {
-        val payload = Schema<Any>().type("object").addProperty("name", Schema<String>().type("string"))
-        val operation = operation(status.value().toString(), payload)
-
-        customize(operation)
-
-        val schema = schema(operation, status.value().toString())
-        val json = mapper.valueToTree<JsonNode>(CommonApiResponse(status, status.value(), status.reasonPhrase, "sample"))
-        assertEquals(json["status"].asString(), schema.properties["status"]?.example)
-        assertEquals(json["code"].asInt(), schema.properties["code"]?.example)
-        assertEquals(json["message"].asString(), schema.properties["message"]?.example)
-        assertSame(payload, schema.properties["data"])
-        assertEquals("object", schema.type)
-        assertFalse(schema.required.orEmpty().contains("data"))
-    }
-
-    @ParameterizedTest
-    @EnumSource(HttpStatus::class, names = ["OK", "CREATED", "ACCEPTED", "BAD_REQUEST"])
-    fun `wrapped generic reference is preserved without nesting data`(status: HttpStatus) {
-        val original = Schema<Any>().`$ref`("#/components/schemas/RenamedEnvelope")
-        val operation = operation(status.value().toString(), original)
-
-        customize(operation, "wrapped")
-
-        val schema = schema(operation, status.value().toString())
-        assertTrue(containsSchema(schema, original))
-        assertNull(schema.properties?.get("data"))
-        assertEquals(status.toString(), schema.properties["status"]?.example)
-        assertEquals(status.value(), schema.properties["code"]?.example)
-    }
-
-    @Test
-    fun `ResponseEntity containing CommonApiResponse retains generic reference`() {
-        val original = Schema<Any>().`$ref`("#/components/schemas/RenamedEnvelope")
-        val operation = operation("202", original)
-
-        customize(operation, "entity")
-
-        val schema = schema(operation, "202")
-        assertTrue(containsSchema(schema, original))
-        assertNull(schema.properties?.get("data"))
-    }
-
-    @Test
-    fun `inline envelope preserves data and custom message without changing shared schema`() {
-        val payload = Schema<Any>().`$ref`("#/components/schemas/SampleBody")
-        val original =
-            Schema<Any>()
-                .type("object")
-                .addProperty("status", Schema<String>().example("200 OK"))
-                .addProperty("code", Schema<Int>().example(200))
-                .addProperty("message", Schema<String>().example("생성되었습니다."))
-                .addProperty("data", payload)
-        val operation = operation("201", original)
-
-        customize(operation, "wrapped")
-
-        val schema = schema(operation, "201")
-        assertTrue(containsSchema(schema, original))
-        assertNull(schema.properties?.get("data"))
-        assertEquals(201, schema.properties["code"]?.example)
-        assertSame(payload, original.properties["data"])
-        assertEquals(200, original.properties["code"]?.example)
-        assertEquals("생성되었습니다.", original.properties["message"]?.example)
-    }
-
-    @ParameterizedTest
-    @ValueSource(strings = ["empty", "emptyEntity"])
-    fun `Nothing preserves schema metadata for renamed and inline envelopes`(method: String) {
-        val source =
-            ObjectSchema()
-                .description("consumer description")
-                .deprecated(true)
-                .addProperty("message", StringSchema().example("saved"))
-                .addProperty("data", StringSchema())
-                .required(listOf("message", "data"))
-        source.addExtension("x-owner", "consumer")
-        val ref = Schema<Any>().`$ref`("#/components/schemas/Renamed")
-        for (base in listOf(ref, source)) {
-            val operation = operation("201", base)
-            val components = Components().addSchemas("Renamed", source)
-            val stem = if (base === ref) "RenamedWithoutData" else "CommonApiResponseWithoutData"
-            val occupied = StringSchema()
-            components.addSchemas(stem, occupied)
-            val doc = OpenAPI().components(components).path("/test", PathItem().get(operation))
-
-            customize(operation, method)
-            SwaggerConfig(SwaggerProperties()).emptyEnvelopeCustomizer().customise(doc)
-
-            val emptyRef = schema(operation, "201").allOf.single().`$ref`
-            val empty = components.schemas.getValue(emptyRef.removePrefix("#/components/schemas/"))
-            assertEquals(source.description, empty.description)
-            assertEquals(source.deprecated, empty.deprecated)
-            assertEquals(source.extensions, empty.extensions)
-            assertEquals("saved", empty.properties.getValue("message").example)
-            assertEquals(listOf("message"), empty.required)
-            assertFalse(empty.properties.containsKey("data"))
-            assertTrue(source.properties.containsKey("data"))
-            assertTrue(source.required.contains("data"))
-            assertSame(occupied, components.schemas[stem])
+        fun customize(
+            operation: Operation,
+            method: String = "plain",
+        ) {
+            customizer.customize(operation, HandlerMethod(SchemaTestController(), SchemaTestController::class.java.getMethod(method)))
         }
-    }
 
-    @Test
-    fun `a collection of empty responses is a payload`() {
-        val array = Schema<Any>().type("array")
-        val operation = operation("200", array)
+        describe("OpenAPI 공통 응답 스키마") {
+            context("컨트롤러가 일반 객체나 컬렉션을 반환하면") {
+                for (status in listOf(HttpStatus.OK, HttpStatus.CREATED, HttpStatus.ACCEPTED)) {
+                    it("${status.value()} 응답 예시는 직렬화된 공통 응답과 일치한다") {
+                        val payload = Schema<Any>().type("object").addProperty("name", Schema<String>().type("string"))
+                        val operation = operation(status.value().toString(), payload)
 
-        customize(operation, "collection")
+                        customize(operation)
 
-        assertSame(array, schema(operation, "200").properties["data"])
-    }
+                        val schema = schema(operation, status.value().toString())
+                        val json = mapper.valueToTree<JsonNode>(CommonApiResponse(status, status.value(), status.reasonPhrase, "sample"))
+                        schema.properties["status"]?.example shouldBe json["status"].asString()
+                        schema.properties["code"]?.example shouldBe json["code"].asInt()
+                        schema.properties["message"]?.example shouldBe json["message"].asString()
+                        schema.properties["data"] shouldBeSameInstanceAs payload
+                        schema.type shouldBe "object"
+                        schema.required.orEmpty() shouldNotContain "data"
+                    }
+                }
 
-    @Test
-    fun `customizing twice does not wrap the response again`() {
-        for (original in listOf(Schema<Any>().type("object"), Schema<Any>().`$ref`("#/components/schemas/RenamedEnvelope"))) {
-            val operation = operation("200", original)
-            customize(operation)
-            val once = schema(operation, "200")
+                it("빈 공통 응답의 목록도 data에 담는다") {
+                    val array = Schema<Any>().type("array")
+                    val operation = operation("200", array)
 
-            customize(operation)
+                    customize(operation, "collection")
 
-            assertSame(once, schema(operation, "200"))
+                    schema(operation, "200").properties["data"] shouldBeSameInstanceAs array
+                }
+
+                it("공통 응답과 필드가 같은 DTO도 data에 담는다") {
+                    val original =
+                        Schema<Any>()
+                            .type("object")
+                            .addProperty("status", Schema<String>().example("OK"))
+                            .addProperty("code", Schema<Int>().example(200))
+                            .addProperty("message", Schema<String>().example("upstream"))
+                    val operation = operation("200", original)
+
+                    customize(operation)
+
+                    schema(operation, "200").properties["data"] shouldBeSameInstanceAs original
+                }
+
+                it("공통 응답과 이름이 비슷한 DTO도 data에 담는다") {
+                    val original = Schema<Any>().`$ref`("#/components/schemas/CommonApiResponseDto")
+                    val operation = operation("200", original)
+
+                    customize(operation)
+
+                    schema(operation, "200").properties["data"] shouldBeSameInstanceAs original
+                }
+            }
+
+            context("컨트롤러가 공통 응답을 반환하면") {
+                for (status in listOf(HttpStatus.OK, HttpStatus.CREATED, HttpStatus.ACCEPTED, HttpStatus.BAD_REQUEST)) {
+                    it("${status.value()} 응답의 제네릭 참조를 유지한다") {
+                        val original = Schema<Any>().`$ref`("#/components/schemas/RenamedEnvelope")
+                        val operation = operation(status.value().toString(), original)
+
+                        customize(operation, "wrapped")
+
+                        val schema = schema(operation, status.value().toString())
+                        containsSchema(schema, original) shouldBe true
+                        schema.properties?.get("data") shouldBe null
+                        schema.properties["status"]?.example shouldBe status.toString()
+                        schema.properties["code"]?.example shouldBe status.value()
+                    }
+                }
+
+                it("ResponseEntity 안의 제네릭 참조를 유지한다") {
+                    val original = Schema<Any>().`$ref`("#/components/schemas/RenamedEnvelope")
+                    val operation = operation("202", original)
+
+                    customize(operation, "entity")
+
+                    val schema = schema(operation, "202")
+                    containsSchema(schema, original) shouldBe true
+                    schema.properties?.get("data") shouldBe null
+                }
+
+                it("인라인 스키마의 데이터와 메시지를 유지한다") {
+                    val payload = Schema<Any>().`$ref`("#/components/schemas/SampleBody")
+                    val original =
+                        Schema<Any>()
+                            .type("object")
+                            .addProperty("status", Schema<String>().example("200 OK"))
+                            .addProperty("code", Schema<Int>().example(200))
+                            .addProperty("message", Schema<String>().example("생성되었습니다."))
+                            .addProperty("data", payload)
+                    val operation = operation("201", original)
+
+                    customize(operation, "wrapped")
+
+                    val schema = schema(operation, "201")
+                    containsSchema(schema, original) shouldBe true
+                    schema.properties?.get("data") shouldBe null
+                    schema.properties["code"]?.example shouldBe 201
+                    original.properties["data"] shouldBeSameInstanceAs payload
+                    original.properties["code"]?.example shouldBe 200
+                    original.properties["message"]?.example shouldBe "생성되었습니다."
+                }
+
+                for (method in listOf("empty", "emptyEntity")) {
+                    it("${method}의 데이터 없는 스키마에는 원본 메타데이터가 남는다") {
+                        val source =
+                            ObjectSchema()
+                                .description("consumer description")
+                                .deprecated(true)
+                                .addProperty("message", StringSchema().example("saved"))
+                                .addProperty("data", StringSchema())
+                                .required(listOf("message", "data"))
+                        source.addExtension("x-owner", "consumer")
+                        val ref = Schema<Any>().`$ref`("#/components/schemas/Renamed")
+                        for (base in listOf(ref, source)) {
+                            val operation = operation("201", base)
+                            val components = Components().addSchemas("Renamed", source)
+                            val stem = if (base === ref) "RenamedWithoutData" else "CommonApiResponseWithoutData"
+                            val occupied = StringSchema()
+                            components.addSchemas(stem, occupied)
+                            val doc = OpenAPI().components(components).path("/test", PathItem().get(operation))
+
+                            customize(operation, method)
+                            SwaggerConfig(SwaggerProperties()).emptyEnvelopeCustomizer().customise(doc)
+
+                            val emptyRef = schema(operation, "201").allOf.single().`$ref`
+                            val empty = components.schemas.getValue(emptyRef.removePrefix("#/components/schemas/"))
+                            empty.description shouldBe source.description
+                            empty.deprecated shouldBe source.deprecated
+                            empty.extensions shouldBe source.extensions
+                            empty.properties.getValue("message").example shouldBe "saved"
+                            empty.required shouldBe listOf("message")
+                            empty.properties shouldNotContainKey "data"
+                            source.properties shouldContainKey "data"
+                            source.required shouldContain "data"
+                            components.schemas[stem] shouldBeSameInstanceAs occupied
+                        }
+                    }
+                }
+            }
+
+            context("응답 문서에 별도 선언이 있으면") {
+                it("두 번 문서화해도 응답을 한 번만 감싼다") {
+                    for (original in listOf(Schema<Any>().type("object"), Schema<Any>().`$ref`("#/components/schemas/RenamedEnvelope"))) {
+                        val operation = operation("200", original)
+                        customize(operation)
+                        val once = schema(operation, "200")
+
+                        customize(operation)
+
+                        schema(operation, "200") shouldBeSameInstanceAs once
+                    }
+                }
+
+                it("본문이나 스키마가 없는 응답에 스키마를 추가하지 않는다") {
+                    val operation = Operation().responses(ApiResponses().addApiResponse("204", ApiResponse().description("No Content")))
+                    customize(operation)
+                    operation.responses["204"]?.content shouldBe null
+
+                    val noSchema =
+                        Operation().responses(
+                            ApiResponses().addApiResponse(
+                                "200",
+                                ApiResponse().content(Content().addMediaType("application/json", MediaType())),
+                            ),
+                        )
+                    customize(noSchema)
+                    noSchema.responses["200"]!!.content["application/json"]!!.schema shouldBe null
+
+                    customize(Operation())
+                }
+
+                it("원본 오류 응답과 범위 또는 기본 응답을 유지한다") {
+                    for (code in listOf("400", "2XX", "4XX", "5XX", "default")) {
+                        val original = Schema<Any>().type("object")
+                        val operation = operation(code, original)
+                        customize(operation)
+                        schema(operation, code) shouldBeSameInstanceAs original
+                    }
+                }
+
+                it("명시한 속성을 해당 응답 코드와 미디어 타입에만 적용한다") {
+                    val explicit = ObjectSchema().addProperty("data", StringSchema())
+                    val inferred = StringSchema()
+                    val xml = StringSchema()
+                    val operation = operation("200", explicit)
+                    operation.responses.addApiResponse("201", operation("201", inferred).responses["201"])
+                    operation.responses["200"]!!.content.addMediaType("application/xml", MediaType().schema(xml))
+
+                    customize(operation, "documented")
+
+                    schema(operation, "200") shouldBeSameInstanceAs explicit
+                    schema(operation, "201").properties["data"] shouldBeSameInstanceAs inferred
+                    schema(operation, "200", "application/xml").properties["data"] shouldBeSameInstanceAs xml
+                }
+            }
+
+            context("공통 응답 모델의 data 타입을 해석할 때") {
+                it("null만 허용하는 필드는 속성과 필수 목록에서 제외한다") {
+                    val nullSchemas =
+                        listOf(
+                            Schema<Any>().type("null"),
+                            Schema<Any>().types(setOf("null")),
+                            Schema<Any>().oneOf(listOf(Schema<Any>().type("null"))),
+                            Schema<Any>().anyOf(listOf(Schema<Any>().oneOf(listOf(Schema<Any>().type("null"))))),
+                        )
+                    for (data in nullSchemas) {
+                        val envelope = convertEnvelope(data)
+                        envelope.properties shouldNotContainKey "data"
+                        envelope.required.orEmpty() shouldNotContain "data"
+                    }
+                }
+
+                it("null과 함께 허용된 다른 타입은 유지한다") {
+                    val value = StringSchema().nullable(true)
+                    val data = Schema<Any>().anyOf(listOf(value, Schema<Any>().type("null")))
+
+                    val envelope = convertEnvelope(data)
+
+                    envelope.properties["data"] shouldBeSameInstanceAs data
+                    data.anyOf shouldBe listOf(value)
+                    value.nullable shouldBe null
+                    envelope.required.orEmpty() shouldNotContain "data"
+                }
+
+                it("Jackson 3 제네릭 타입에서도 상태 목록과 선택적 data를 유지한다") {
+                    val type = mapper.typeFactory.constructParametricType(CommonApiResponse::class.java, String::class.java)
+                    val data = StringSchema()
+
+                    val envelope = convertEnvelope(data, type)
+
+                    envelope.properties["data"] shouldBeSameInstanceAs data
+                    envelope.required shouldNotContain "data"
+                    envelope.properties.getValue("status").enum shouldBe HttpStatus.entries.map { it.toString() }
+                }
+            }
         }
-    }
+    })
 
-    @Test
-    fun `bodyless and undocumented responses stay unchanged`() {
-        val operation = Operation().responses(ApiResponses().addApiResponse("204", ApiResponse().description("No Content")))
-        customize(operation)
-        assertNull(operation.responses["204"]?.content)
+private fun convertEnvelope(
+    data: Schema<*>,
+    type: Type = CommonApiResponse::class.java,
+): Schema<*> {
+    val envelope = ObjectSchema().addProperty("status", StringSchema()).addProperty("data", data)
+    envelope.required = listOf("status", "data")
+    val converter = SwaggerConfig(SwaggerProperties()).commonApiResponseModelConverter()
+    val delegate = ModelConverter { _, _, _ -> envelope }
+    return ModelConverterContextImpl(listOf(converter, delegate)).resolve(AnnotatedType(type))
+}
 
-        val noSchema =
-            Operation().responses(
-                ApiResponses().addApiResponse(
-                    "200",
-                    ApiResponse().content(Content().addMediaType("application/json", MediaType())),
-                ),
-            )
-        customize(noSchema)
-        assertNull(
-            noSchema.responses["200"]
-                ?.content
-                ?.get("application/json")
-                ?.schema,
-        )
+private fun operation(
+    code: String,
+    schema: Schema<*>,
+): Operation =
+    Operation().responses(
+        ApiResponses().addApiResponse(
+            code,
+            ApiResponse().content(Content().addMediaType("application/json", MediaType().schema(schema))),
+        ),
+    )
 
-        customize(Operation())
-    }
+private fun schema(
+    operation: Operation,
+    code: String,
+    mediaType: String = "application/json",
+): Schema<*> = operation.responses[code]!!.content[mediaType]!!.schema
 
-    @Test
-    fun `raw error and default response schemas stay unchanged`() {
-        for (code in listOf("400", "2XX", "4XX", "5XX", "default")) {
-            val original = Schema<Any>().type("object")
-            val operation = operation(code, original)
-            customize(operation)
-            assertSame(original, schema(operation, code))
-        }
-    }
+private fun containsSchema(
+    schema: Schema<*>,
+    expected: Schema<*>,
+): Boolean = schema === expected || schema.allOf.orEmpty().any { containsSchema(it, expected) }
 
-    @Test
-    fun `explicit schema properties only override their declared response and media type`() {
-        val explicit = ObjectSchema().addProperty("data", StringSchema())
-        val inferred = StringSchema()
-        val xml = StringSchema()
-        val operation = operation("200", explicit)
-        operation.responses.addApiResponse("201", operation("201", inferred).responses["201"])
-        operation.responses["200"]!!.content.addMediaType("application/xml", MediaType().schema(xml))
+private class SchemaTestController {
+    fun plain(): String = "sample"
 
-        customize(operation, "documented")
+    @DocumentedResponse(
+        responseCode = "200",
+        content = [
+            DocumentedContent(mediaType = "application/json", schemaProperties = [SchemaProperty(name = "data")]),
+        ],
+    )
+    fun documented(): String = "sample"
 
-        assertSame(explicit, schema(operation, "200"))
-        assertSame(inferred, schema(operation, "201").properties["data"])
-        assertSame(
-            xml,
-            operation.responses["200"]!!
-                .content["application/xml"]!!
-                .schema.properties["data"],
-        )
-    }
+    fun wrapped(): CommonApiResponse<String> = CommonApiResponse.success("OK", "sample")
 
-    @Test
-    fun `plain DTO with envelope-like fields is still wrapped`() {
-        val original =
-            Schema<Any>()
-                .type("object")
-                .addProperty("status", Schema<String>().example("OK"))
-                .addProperty("code", Schema<Int>().example(200))
-                .addProperty("message", Schema<String>().example("upstream"))
-        val operation = operation("200", original)
+    fun entity(): ResponseEntity<CommonApiResponse<String>> = ResponseEntity.ok(wrapped())
 
-        customize(operation)
+    fun empty(): CommonApiResponse<Nothing> = CommonApiResponse.success("OK")
 
-        assertSame(original, schema(operation, "200").properties["data"])
-    }
+    fun emptyEntity(): ResponseEntity<CommonApiResponse<Nothing>> = ResponseEntity.ok(empty())
 
-    @Test
-    fun `plain DTO with SDK-like schema name is still wrapped`() {
-        val original = Schema<Any>().`$ref`("#/components/schemas/CommonApiResponseDto")
-        val operation = operation("200", original)
-
-        customize(operation)
-
-        assertSame(original, schema(operation, "200").properties["data"])
-    }
-
-    @Test
-    fun `null-only data is removed from properties and required`() {
-        val nullSchemas =
-            listOf(
-                Schema<Any>().type("null"),
-                Schema<Any>().types(setOf("null")),
-                Schema<Any>().oneOf(listOf(Schema<Any>().type("null"))),
-                Schema<Any>().anyOf(listOf(Schema<Any>().oneOf(listOf(Schema<Any>().type("null"))))),
-            )
-        for (data in nullSchemas) {
-            val envelope = convertEnvelope(data)
-            assertFalse(envelope.properties.containsKey("data"))
-            assertFalse(envelope.required.orEmpty().contains("data"))
-        }
-    }
-
-    @Test
-    fun `non-null data alternatives are preserved without nullability`() {
-        val value = StringSchema().nullable(true)
-        val data = Schema<Any>().anyOf(listOf(value, Schema<Any>().type("null")))
-
-        val envelope = convertEnvelope(data)
-
-        assertSame(data, envelope.properties["data"])
-        assertEquals(listOf(value), data.anyOf)
-        assertNull(value.nullable)
-        assertFalse(envelope.required.orEmpty().contains("data"))
-    }
-
-    @Test
-    fun `converter recognizes a generic envelope resolved by Jackson 3`() {
-        val type = mapper.typeFactory.constructParametricType(CommonApiResponse::class.java, String::class.java)
-        val data = StringSchema()
-
-        val envelope = convertEnvelope(data, type)
-
-        assertSame(data, envelope.properties["data"])
-        assertFalse(envelope.required.contains("data"))
-        assertEquals(HttpStatus.entries.map { it.toString() }, envelope.properties.getValue("status").enum)
-    }
-
-    private fun convertEnvelope(
-        data: Schema<*>,
-        type: Type = CommonApiResponse::class.java,
-    ): Schema<*> {
-        val envelope = ObjectSchema().addProperty("status", StringSchema()).addProperty("data", data)
-        envelope.required = listOf("status", "data")
-        val converter = SwaggerConfig(SwaggerProperties()).commonApiResponseModelConverter()
-        val delegate = ModelConverter { _, _, _ -> envelope }
-        return ModelConverterContextImpl(listOf(converter, delegate)).resolve(AnnotatedType(type))
-    }
-
-    private fun operation(
-        code: String,
-        schema: Schema<*>,
-    ): Operation =
-        Operation().responses(
-            ApiResponses().addApiResponse(
-                code,
-                ApiResponse().content(Content().addMediaType("application/json", MediaType().schema(schema))),
-            ),
-        )
-
-    private fun schema(
-        operation: Operation,
-        code: String,
-    ): Schema<*> = operation.responses[code]!!.content["application/json"]!!.schema
-
-    private fun customize(
-        operation: Operation,
-        method: String = "plain",
-    ) {
-        customizer.customize(operation, HandlerMethod(Controller(), Controller::class.java.getMethod(method)))
-    }
-
-    private fun containsSchema(
-        schema: Schema<*>,
-        expected: Schema<*>,
-    ): Boolean = schema === expected || schema.allOf.orEmpty().any { containsSchema(it, expected) }
-
-    class Controller {
-        fun plain(): String = "sample"
-
-        @DocumentedResponse(
-            responseCode = "200",
-            content = [
-                DocumentedContent(mediaType = "application/json", schemaProperties = [SchemaProperty(name = "data")]),
-            ],
-        )
-        fun documented(): String = "sample"
-
-        fun wrapped(): CommonApiResponse<String> = CommonApiResponse.success("OK", "sample")
-
-        fun entity(): ResponseEntity<CommonApiResponse<String>> = ResponseEntity.ok(wrapped())
-
-        fun empty(): CommonApiResponse<Nothing> = CommonApiResponse.success("OK")
-
-        fun emptyEntity(): ResponseEntity<CommonApiResponse<Nothing>> = ResponseEntity.ok(empty())
-
-        fun collection(): ResponseEntity<List<CommonApiResponse<Nothing>>> = ResponseEntity.ok(listOf(empty()))
-    }
+    fun collection(): ResponseEntity<List<CommonApiResponse<Nothing>>> = ResponseEntity.ok(listOf(empty()))
 }

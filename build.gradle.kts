@@ -30,6 +30,7 @@ val kotlinVersion = getKotlinPluginVersion()
 val springBootVersion = "4.1.3"
 val springdocVersion = "3.2.1"
 val jacksonVersion = "3.3.0"
+val kotestVersion = "6.2.7"
 val springBootBom = "org.springframework.boot:spring-boot-dependencies"
 val jacksonBom = "tools.jackson:jackson-bom"
 
@@ -55,6 +56,8 @@ dependencies {
     api("org.springdoc:springdoc-openapi-starter-webmvc-ui:$springdocVersion")
 
     // Testing
+    testImplementation("io.kotest:kotest-runner-junit5:$kotestVersion")
+    testImplementation("io.kotest:kotest-assertions-core:$kotestVersion")
     testImplementation("org.springframework.boot:spring-boot-starter-web")
     testImplementation("org.springframework.boot:spring-boot-starter-webmvc-test")
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")

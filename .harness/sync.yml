@@ -1,0 +1,43 @@
+base_branch: master
+language: ko
+pr_label: false
+groups:
+  - claude
+  - codex
+
+overrides:
+  # Kotlin/Spring Boot SDK에서 사용하는 편집 훅
+  claude/settings: true
+  claude/hooks/dispatcher: true
+  claude/hooks/command-guard: true
+  claude/hooks/secret-guard: true
+  claude/hooks/ktlint: true
+  claude/hooks/gradle-test: true
+  codex/hooks-json: true
+  codex/hooks/dispatcher: true
+  codex/hooks/command-guard: true
+  codex/hooks/secret-guard: true
+  codex/hooks/ktlint: true
+  codex/hooks/gradle-test: true
+
+  # 이 저장소에서 사용하지 않는 프론트엔드, DB 마이그레이션, 배포 도구
+  claude/agents/frontend-convention-validator: false
+  claude/skills/nextjs-fsd-architecture: false
+  claude/skills/react-conventions: false
+  claude/skills/tailwind-shadcn: false
+  claude/skills/data-and-forms: false
+  claude/skills/database-schema: false
+  claude/skills/migration-guide: false
+  claude/skills/docker: false
+  codex/agents/frontend-convention-validator: false
+  codex/skills/nextjs-fsd-architecture: false
+  codex/skills/react-conventions: false
+  codex/skills/tailwind-shadcn: false
+  codex/skills/data-and-forms: false
+  codex/skills/database-schema: false
+  codex/skills/migration-guide: false
+  codex/skills/docker: false
+
+  # Kotlin SDK에는 Kotlin Spring 지침을 사용하고 Java 애플리케이션용 계층 설계 지침은 제외한다.
+  claude/skills/java-spring-arch: false
+  codex/skills/java-spring-arch: false
